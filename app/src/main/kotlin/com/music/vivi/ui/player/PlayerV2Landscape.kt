@@ -187,7 +187,7 @@ fun PlayerV2Landscape(
 
     val storedPlayerBackground by rememberEnumPreference(
         key = PlayerBackgroundStyleKey,
-        defaultValue = PlayerBackgroundStyle.LIVE_MESH
+        defaultValue = PlayerBackgroundStyle.Default
     )
     val playerBackground = if (storedPlayerBackground == PlayerBackgroundStyle.APPLE_MUSIC) {
         PlayerBackgroundStyle.BLUR
@@ -253,7 +253,10 @@ fun PlayerV2Landscape(
 
     var showAudioDeviceBottomSheet by remember { mutableStateOf(false) }
 
-    val bluetoothDeviceName by produceState<String?>(initialValue = getConnectedBluetoothDeviceName(context)) {
+    // The initial value is read inside the producer: an initialValue expression is evaluated on every
+    // recomposition, and this one is an audio-service IPC.
+    val bluetoothDeviceName by produceState<String?>(initialValue = null) {
+        value = getConnectedBluetoothDeviceName(context)
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val scope = this
         val updateDeviceState: () -> Unit = {

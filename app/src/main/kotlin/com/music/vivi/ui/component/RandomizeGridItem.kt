@@ -108,12 +108,15 @@ fun RandomizeGridItem(
                 .background(dotColor)
         )
         
-        // Loading Indicator overlay
-        Box(modifier = Modifier.alpha(loadingAlpha)) {
-            LoadingIndicator(
-                modifier = Modifier.size(48.dp),
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
+        // Loading Indicator overlay. Only composed while visible: the indicator animates forever,
+        // so keeping it at alpha 0 still redraws the window every frame.
+        if (loadingAlpha > 0f) {
+            Box(modifier = Modifier.alpha(loadingAlpha)) {
+                LoadingIndicator(
+                    modifier = Modifier.size(48.dp),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
         }
     }
 }
