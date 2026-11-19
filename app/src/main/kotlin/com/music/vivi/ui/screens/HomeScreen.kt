@@ -136,6 +136,7 @@ import com.music.vivi.playback.queues.ListQueue
 import com.music.vivi.playback.queues.LocalAlbumRadio
 import com.music.vivi.playback.queues.YouTubeAlbumRadio
 import com.music.vivi.playback.queues.YouTubeQueue
+import com.music.vivi.BuildConfig
 import com.music.vivi.R
 import com.music.vivi.ui.component.AlbumGridItem
 import com.music.vivi.ui.component.ArtistGridItem
@@ -231,13 +232,16 @@ fun DailyDiscoverCard(
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             var currentThumbnailUrl by remember(dailyDiscover.recommendation.thumbnail) {
-                mutableStateOf(dailyDiscover.recommendation.thumbnail?.resize(1200, 1200))
+                mutableStateOf(
+                    dailyDiscover.recommendation.thumbnail
+                        ?.let { if (BuildConfig.LITE_MODE) it.resize(544, 544) else it.resize(1200, 1200) }
+                )
             }
             
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
                     .data(currentThumbnailUrl)
-                    .crossfade(true)
+                    .crossfade(!BuildConfig.LITE_MODE)
                     .build(),
                 onError = {
                     val url = currentThumbnailUrl

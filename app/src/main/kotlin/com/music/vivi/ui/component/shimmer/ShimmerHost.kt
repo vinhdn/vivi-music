@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import com.music.vivi.BuildConfig
 import com.valentinilk.shimmer.defaultShimmerTheme
 import com.valentinilk.shimmer.shimmer
 
@@ -35,7 +36,9 @@ fun ShimmerHost(
         verticalArrangement = verticalArrangement,
         modifier =
         modifier
-            .shimmer()
+            // Lite builds keep the placeholders static: the endless shimmer redraws ~60 times a second
+            // even while the placeholder is only prefetched off screen.
+            .then(if (BuildConfig.LITE_MODE) Modifier else Modifier.shimmer())
             .graphicsLayer(alpha = 0.99f)
             .drawWithContent {
                 drawContent()

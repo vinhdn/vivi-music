@@ -513,7 +513,13 @@ enum class PlayerBackgroundStyle {
     BLUR,
     GLOW_ANIMATED,
     APPLE_MUSIC,
-    LIVE_MESH,
+    LIVE_MESH;
+
+    companion object {
+        /** Lite builds start with the static background: the animated mesh is heavy for weak head-unit GPUs. */
+        val Default: PlayerBackgroundStyle
+            get() = if (com.music.vivi.BuildConfig.LITE_MODE) DEFAULT else LIVE_MESH
+    }
 }
 
 val TopSize = stringPreferencesKey("topSize")

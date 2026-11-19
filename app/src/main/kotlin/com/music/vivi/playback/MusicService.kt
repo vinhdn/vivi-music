@@ -88,6 +88,7 @@ import com.music.innertube.pages.RadioChip
 import com.music.lastfm.LastFM
 import com.music.lastfm.models.PendingFavorite
 import com.music.vivi.MainActivity
+import com.music.vivi.BuildConfig
 import com.music.vivi.R
 import com.music.vivi.constants.AudioNormalizationKey
 import com.music.vivi.constants.AudioOffload
@@ -1320,8 +1321,9 @@ class MusicService :
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        /* minBufferMs = */ 60_000,
-                        /* maxBufferMs = */ 120_000,
+                        // Lite builds keep less audio in memory ahead of the playhead.
+                        /* minBufferMs = */ if (BuildConfig.LITE_MODE) 20_000 else 60_000,
+                        /* maxBufferMs = */ if (BuildConfig.LITE_MODE) 40_000 else 120_000,
                         /* bufferForPlaybackMs = */ 2_500,
                         /* bufferForPlaybackAfterRebufferMs = */ 5_000,
                     ).build(),
@@ -4111,7 +4113,8 @@ class MusicService :
                 if (player.isPlaying) {
                     updateWidgetUI(true)
                 }
-                delay(200)
+                // Each update is a widget-host IPC on the main thread; lite mode refreshes once a second.
+                delay(if (BuildConfig.LITE_MODE) 1000 else 200)
             }
         }
     }

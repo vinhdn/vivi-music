@@ -110,6 +110,7 @@ android {
             isDefault = true
             buildConfigField("Boolean", "KUROMOJI_AVAILABLE", "true")
             buildConfigField("Boolean", "INTEGRATIONS_AVAILABLE", "true")
+            buildConfigField("Boolean", "LITE_MODE", "false")
         }
 
         // Tiny edition - drops Kuromoji for a much smaller, lighter build. Japanese
@@ -119,6 +120,8 @@ android {
             dimension = "edition"
             buildConfigField("Boolean", "KUROMOJI_AVAILABLE", "false")
             buildConfigField("Boolean", "INTEGRATIONS_AVAILABLE", "false")
+            // Lighter startup and rendering for weak head units (see App.kt, MusicService, HomeScreen).
+            buildConfigField("Boolean", "LITE_MODE", "true")
         }
     }
 

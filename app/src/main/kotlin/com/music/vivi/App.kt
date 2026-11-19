@@ -80,7 +80,7 @@ class App : Application(), SingletonImageLoader.Factory {
         // Initialize cipher deobfuscator for WEB_REMIX streaming
         CipherDeobfuscator.initialize(this)
 
-        Timber.plant(Timber.DebugTree())
+        if (BuildConfig.DEBUG || !BuildConfig.LITE_MODE) Timber.plant(Timber.DebugTree())
 
         // تهيئة إعدادات التطبيق عند الإقلاع
         applicationScope.launch {
@@ -88,8 +88,10 @@ class App : Application(), SingletonImageLoader.Factory {
             observeSettingsChanges()
         }
 
-        // Prewarm InnerTubeX extraction engine and public player in the background for instant playback
-        applicationScope.launch(Dispatchers.IO) {
+        // Prewarm InnerTubeX extraction engine and public player in the background for instant playback.
+        // Lite mode skips it: the PoToken WebView it builds is costly on weak head units and is created
+        // on demand at the first playback instead.
+        if (!BuildConfig.LITE_MODE) applicationScope.launch(Dispatchers.IO) {
             runCatching { InnerTubeXPlayer.prewarm() }
         }
     }
@@ -114,7 +116,7 @@ class App : Application(), SingletonImageLoader.Factory {
         }
 
         // Initialize LastFM with API keys from BuildConfig (GitHub Secrets)
-        LastFM.initialize(
+        if (BuildConfig.INTEGRATIONS_AVAILABLE) LastFM.initialize(
             apiKey = BuildConfig.LASTFM_API_KEY.takeIf { it.isNotEmpty() } ?: "",
             secret = BuildConfig.LASTFM_SECRET.takeIf { it.isNotEmpty() } ?: ""
         )
@@ -176,7 +178,7 @@ class App : Application(), SingletonImageLoader.Factory {
                 }
         }
 
-        applicationScope.launch(Dispatchers.IO) {
+        if (BuildConfig.INTEGRATIONS_AVAILABLE) applicationScope.launch(Dispatchers.IO) {
             dataStore.data
                 .map { it[SpotifySessionKey] }
                 .distinctUntilChanged()
@@ -261,7 +263,7 @@ class App : Application(), SingletonImageLoader.Factory {
                 }
         }
 
-        applicationScope.launch(Dispatchers.IO) {
+        if (BuildConfig.INTEGRATIONS_AVAILABLE) applicationScope.launch(Dispatchers.IO) {
             dataStore.data
                 .map { it[LastFMSessionKey] }
                 .distinctUntilChanged()
@@ -348,12 +350,12 @@ class App : Application(), SingletonImageLoader.Factory {
             dataStore.data.map { it[MaxImageCacheSizeKey] ?: 512 }.first()
         }
         return ImageLoader.Builder(this).apply {
-            crossfade(true)
+            crossfade(!BuildConfig.LITE_MODE)
             allowHardware(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
             // Memory cache for fast image loading (prevents network requests on recomposition)
             memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.25)
+                    .maxSizePercent(context, if (BuildConfig.LITE_MODE) 0.10 else 0.25)
                     .build()
             }
             if (cacheSize == 0) {
