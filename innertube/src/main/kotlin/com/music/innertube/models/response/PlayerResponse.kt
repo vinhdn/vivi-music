@@ -44,6 +44,8 @@ data class PlayerResponse(
         val formats: List<Format>?,
         val adaptiveFormats: List<Format>,
         val expiresInSeconds: Int,
+        val hlsManifestUrl: String? = null,
+        val dashManifestUrl: String? = null,
     ) {
         @Serializable
         data class Format(

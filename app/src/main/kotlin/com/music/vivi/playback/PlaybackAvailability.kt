@@ -49,4 +49,20 @@ object PlaybackAvailability {
         }
         _unplayableSongIds.value = _unplayableSongIds.value + mediaId
     }
+
+    suspend fun markPlayable(mediaId: String) {
+        if (mediaId.isBlank() || !::appContext.isInitialized) return
+        appContext.dataStore.edit { prefs ->
+            prefs[UnplayableSongIdsKey] = prefs[UnplayableSongIdsKey].orEmpty() - mediaId
+        }
+        _unplayableSongIds.value = _unplayableSongIds.value - mediaId
+    }
+
+    suspend fun clear() {
+        if (!::appContext.isInitialized) return
+        appContext.dataStore.edit { prefs ->
+            prefs.remove(UnplayableSongIdsKey)
+        }
+        _unplayableSongIds.value = emptySet()
+    }
 }

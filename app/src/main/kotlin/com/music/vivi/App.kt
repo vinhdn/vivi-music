@@ -85,6 +85,14 @@ Configuration.Provider {
 
         PlaybackAvailability.init(this, applicationScope)
 
+        // The first release with the extra client fallback must re-test songs that
+        // were hidden when only the old audio extractor was available.
+        val availabilityMigration = getSharedPreferences("app_migrations", Context.MODE_PRIVATE)
+        if (!availabilityMigration.getBoolean("clear_unplayable_for_fallback_v1", false)) {
+            applicationScope.launch(Dispatchers.IO) { PlaybackAvailability.clear() }
+            availabilityMigration.edit().putBoolean("clear_unplayable_for_fallback_v1", true).apply()
+        }
+
         // Install crash handler first
         CrashHandler.install(this)
 
