@@ -37,6 +37,7 @@ fun PlaybackError(
     error: PlaybackException,
     retry: () -> Unit,
 ) {
+    val streamUnavailable = isStreamUnavailable(error)
     // Build detailed error info for debugging
     val rawErrorMessage = error.cause?.cause?.message 
         ?: error.cause?.message 
@@ -53,10 +54,10 @@ fun PlaybackError(
             rawErrorMessage.contains("Response code: 403", ignoreCase = true) ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
     
-    val errorMessage = if (isAgeRestricted) {
-        "This app does not support playing age-restricted songs. We are working on fixing this issue."
-    } else {
-        rawErrorMessage
+    val errorMessage = when {
+        streamUnavailable -> stringResource(R.string.error_song_unavailable)
+        isAgeRestricted -> "This app does not support playing age-restricted songs. We are working on fixing this issue."
+        else -> rawErrorMessage
     }
     
     Column(
@@ -128,6 +129,27 @@ fun PlaybackError(
             Text(text = stringResource(R.string.retry))
         }
     }
+}
+
+/**
+ * True when every stream client failed to resolve a playable URL for this item.
+ * The external extractor reports this with StreamResolveException, while the
+ * in-app fallback checks surface it as an IllegalStateException message.
+ */
+private fun isStreamUnavailable(error: Throwable?): Boolean {
+    var cause: Throwable? = error
+    while (cause != null) {
+        if (cause.javaClass.name.contains("StreamResolveException")) return true
+        val message = cause.message.orEmpty()
+        if (message.contains("no playable stream", ignoreCase = true) ||
+            message.contains("UNPLAYABLE", ignoreCase = true) ||
+            message.contains("playability status", ignoreCase = true)
+        ) {
+            return true
+        }
+        cause = cause.cause
+    }
+    return false
 }
 
 /**

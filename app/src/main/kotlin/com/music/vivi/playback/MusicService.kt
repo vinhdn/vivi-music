@@ -3346,6 +3346,13 @@ class MusicService :
         var cause: Throwable? = error.cause
         while (cause != null) {
             if (cause.javaClass.name.contains("StreamResolveException")) return true
+            val message = cause.message.orEmpty()
+            if (message.contains("no playable stream", ignoreCase = true) ||
+                message.contains("UNPLAYABLE", ignoreCase = true) ||
+                message.contains("playability status", ignoreCase = true)
+            ) {
+                return true
+            }
             cause = cause.cause
         }
         return false
@@ -3387,6 +3394,7 @@ class MusicService :
                     "Stream resolution failed for $mediaId — all clients exhausted. " +
                     "Stopping immediately (skipping retry loop)."
                 )
+                Toast.makeText(this, getString(R.string.error_song_unavailable), Toast.LENGTH_LONG).show()
                 if (mediaId != null) markSongAsFailed(mediaId)
                 handleFinalFailure()
                 return
@@ -3909,11 +3917,18 @@ class MusicService :
                         )
                     }
 
-                    else -> throw PlaybackException(
-                        getString(R.string.error_unknown),
-                        throwable,
-                        PlaybackException.ERROR_CODE_REMOTE_ERROR
-                    )
+                    else -> {
+                        val unavailable = throwable.message?.let { msg ->
+                            msg.contains("no playable stream", ignoreCase = true) ||
+                                msg.contains("UNPLAYABLE", ignoreCase = true) ||
+                                msg.contains("playability status", ignoreCase = true)
+                        } == true
+                        throw PlaybackException(
+                            getString(if (unavailable) R.string.error_song_unavailable else R.string.error_unknown),
+                            throwable,
+                            PlaybackException.ERROR_CODE_REMOTE_ERROR
+                        )
+                    }
                 }
             }
 
