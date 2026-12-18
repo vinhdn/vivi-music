@@ -354,6 +354,7 @@ val AlbumGridViewKey = booleanPreferencesKey("albumGridView")
 val ArtistGridViewKey = booleanPreferencesKey("artistGridView")
 val PlaylistGridViewKey = booleanPreferencesKey("playlistGridView")
 val PinnedLibraryItemsKey = stringSetPreferencesKey("pinnedLibraryItems")
+val UnplayableSongIdsKey = stringSetPreferencesKey("unplayableSongIds")
 
 val PlaylistEditLockKey = booleanPreferencesKey("playlistEditLock")
 val QuickPicksKey = stringPreferencesKey("discover")
