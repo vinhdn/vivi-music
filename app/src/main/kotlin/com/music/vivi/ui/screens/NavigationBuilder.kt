@@ -60,6 +60,7 @@ import com.music.vivi.ui.screens.settings.SettingsScreen
 import com.music.vivi.ui.screens.settings.AccountSettingsScreen
 import com.music.vivi.ui.screens.ListeningSummaryScreen
 import com.music.vivi.ui.screens.DetailedListeningHistoryScreen
+import com.music.vivi.ui.screens.settings.RepairScreen
 import com.music.vivi.ui.screens.settings.StorageSettings
 import com.music.vivi.ui.screens.settings.ThemeSettings
 import com.music.vivi.ui.screens.settings.AiSettings
@@ -70,13 +71,13 @@ import com.music.vivi.ui.screens.settings.integrations.ListenTogetherSettings
 import com.music.vivi.ui.screens.recognition.RecognitionScreen
 import com.music.vivi.ui.screens.recognition.RecognitionHistoryScreen
 import com.music.vivi.ui.screens.settings.UpdateSettings
+import com.music.vivi.ui.screens.settings.UpdatePreferenceSetting
 import com.music.vivi.ui.screens.settings.NotificationPermission
 import com.music.vivi.ui.screens.wrapped.WrappedScreen
 import com.music.vivi.vivimusic.updater.UpdateScreen
 import com.music.vivi.utils.rememberEnumPreference
 import com.music.vivi.utils.rememberPreference
 import com.music.vivi.vivimusic.changelog.ChangelogScreen
-import com.music.vivi.vivimusic.commitscreen.CommitScreen
 import com.music.vivi.ui.screens.equalizer.axion.AxionEqScreen
 import com.music.vivi.ui.screens.settings.SpotifyScreen
 import com.music.vivi.viewmodels.HomeViewModel
@@ -339,11 +340,15 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable("settings") {
-        SettingsScreen(navController, scrollBehavior)
+        SettingsScreen(navController, scrollBehavior, homeViewModel)
     }
 
     composable("settings/update") {
        UpdateSettings(navController, scrollBehavior)
+    }
+
+    composable("settings/update/preferences") {
+        UpdatePreferenceSetting(navController, scrollBehavior)
     }
 
     composable("settings/update/notification_permission") {
@@ -410,6 +415,10 @@ fun NavGraphBuilder.navigationBuilder(
 
     composable("settings/storage") {
         StorageSettings(navController, scrollBehavior)
+    }
+
+    composable("settings/repair") {
+        RepairScreen(navController, scrollBehavior)
     }
 
     composable("settings/equalizer") {
@@ -508,8 +517,5 @@ fun NavGraphBuilder.navigationBuilder(
     }
     composable("settings/changelog") {
         ChangelogScreen(navController,scrollBehavior)
-    }
-    composable("settings/commits") {
-        CommitScreen(navController, scrollBehavior)
     }
 }

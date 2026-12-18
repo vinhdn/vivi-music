@@ -7,8 +7,17 @@ package com.music.vivi.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.util.lerp
 import androidx.compose.animation.AnimatedVisibility
+import com.music.vivi.github.news.ui.HomeAnnouncementBottomSheet
+import com.music.vivi.github.news.ui.HomeAnnouncementCard
+import com.music.vivi.ui.screens.wrapped.WrappedConstants
+import com.music.vivi.ui.theme.OutfitFontFamily
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -16,6 +25,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -57,7 +67,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.toShape
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -75,7 +87,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -113,6 +124,7 @@ import com.music.innertube.models.YTItem
 import com.music.innertube.utils.completed
 import com.music.innertube.utils.parseCookieString
 import com.music.innertube.YouTube
+import com.music.vivi.constants.FloatingNavBarKey
 import com.music.vivi.constants.GridItemSize
 import com.music.vivi.constants.GridItemsSizeKey
 import com.music.vivi.constants.GridThumbnailHeight
@@ -189,6 +201,13 @@ sealed class HomeSection(val id: String, val baseWeight: Int) {
     data class HomePageSection(val index: Int) : HomeSection("home_page_section_$index", 10)
     data object MoodAndGenres : HomeSection("mood_and_genres", 5)
 }
+
+@Composable
+private fun homeCarouselContentPadding(): PaddingValues =
+    WindowInsets.systemBars
+        .only(WindowInsetsSides.Horizontal)
+        .add(WindowInsets(left = 10.dp, right = 10.dp))
+        .asPaddingValues()
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -385,8 +404,11 @@ fun HomeScreen(
     val accountImageUrl by viewModel.accountImageUrl.collectAsState()
     val innerTubeCookie by rememberPreference(InnerTubeCookieKey, "")
     val (randomizeHomeOrder) = rememberPreference(RandomizeHomeOrderKey, true)
+    val (floatingNav) = rememberPreference(FloatingNavBarKey, defaultValue = false)
 
     val shouldShowWrappedCard by viewModel.showWrappedCard.collectAsState()
+    val announcement by viewModel.announcement.collectAsState()
+    var showAnnouncementBottomSheet by rememberSaveable { mutableStateOf(false) }
     val wrappedState by viewModel.wrappedManager.state.collectAsState()
     val isWrappedDataReady = wrappedState.isDataReady
 
@@ -417,13 +439,9 @@ fun HomeScreen(
         }
     }
 
-    val foundInSettings = stringResource(R.string.found_in_settings_content)
     LaunchedEffect(wrappedDismissed) {
         if (wrappedDismissed) {
             viewModel.markWrappedAsSeen()
-            scope.launch {
-                snackbarHostState.showSnackbar(foundInSettings)
-            }
             backStackEntry?.savedStateHandle?.set("wrapped_seen", false) // Reset the value
         }
     }
@@ -433,16 +451,6 @@ fun HomeScreen(
             lazylistState.animateScrollToItem(0)
             backStackEntry?.savedStateHandle?.set("scrollToTop", false)
         }
-    }
-
-    LaunchedEffect(Unit) {
-        snapshotFlow { lazylistState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
-            .collect { lastVisibleIndex ->
-                val len = lazylistState.layoutInfo.totalItemsCount
-                if (lastVisibleIndex != null && lastVisibleIndex >= len - 3) {
-                    viewModel.loadMoreYouTubeItems(homePage?.continuation)
-                }
-            }
     }
 
     NetworkReload(
@@ -802,7 +810,8 @@ fun HomeScreen(
                         currentValue = selectedChip,
                         onValueUpdate = {
                             viewModel.toggleChip(it)
-                        }
+                        },
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
                     )
                 }
 
@@ -812,14 +821,15 @@ fun HomeScreen(
                             LazyRow(
                                 contentPadding = WindowInsets.systemBars
                                     .only(WindowInsetsSides.Horizontal)
+                                    .add(WindowInsets(left = 16.dp, right = 16.dp))
                                     .asPaddingValues(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
                             ) {
                                 items(5) {
                                     TextPlaceholder(
-                                        height = 30.dp,
-                                        shape = RoundedCornerShape(16.dp),
+                                        height = 36.dp,
+                                        shape = RoundedCornerShape(8.dp),
                                         modifier = Modifier.width(72.dp)
                                     )
                                 }
@@ -829,56 +839,72 @@ fun HomeScreen(
                 }
 
                 if (selectedChip == null) {
+                    item(key = "announcement_card") {
+                        AnimatedVisibility(
+                            visible = announcement != null,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically(),
+                        ) {
+                            announcement?.let { currentAnnouncement ->
+                                HomeAnnouncementCard(
+                                    announcement = currentAnnouncement,
+                                    onClick = { showAnnouncementBottomSheet = true },
+                                    onDismiss = { viewModel.dismissAnnouncement(currentAnnouncement.id) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+                    }
+
                     item(key = "wrapped_card") {
-                        AnimatedVisibility(visible = shouldShowWrappedCard) {
-                            Card(
+                        AnimatedVisibility(
+                            visible = shouldShowWrappedCard,
+                            enter = fadeIn(tween(350)) + expandVertically(tween(350)),
+                            exit = fadeOut(tween(400)) + shrinkVertically(tween(400))
+                        ) {
+                            Button(
+                                onClick = {
+                                    viewModel.markWrappedAsSeen()
+                                    navController.navigate("wrapped")
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(16.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    .height(96.dp),
+                                shapes = ButtonDefaults.shapes(
+                                    shape = RoundedCornerShape(48.dp),
+                                    pressedShape = RoundedCornerShape(24.dp)
                                 ),
+                                contentPadding = PaddingValues(start = 28.dp, end = 16.dp)
                             ) {
+                                Text(
+                                    text = "${WrappedConstants.YEAR} WRAPPED",
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = OutfitFontFamily,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(12.dp))
                                 Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(),
+                                    modifier = Modifier.size(64.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (isWrappedDataReady) {
-                                        val bbhFont = try {
-                                            FontFamily(Font(R.font.bbh_bartle_regular))
-                                        } catch (e: Exception) {
-                                            FontFamily.Default
-                                        }
-                                        Column(
-                                            modifier = Modifier.padding(16.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.wrapped_ready_title),
-                                                style = MaterialTheme.typography.headlineLarge.copy(
-                                                    fontFamily = bbhFont,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                            )
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Text(
-                                                text = stringResource(R.string.wrapped_ready_subtitle),
-                                                style = MaterialTheme.typography.bodyLarge.copy(
-                                                    textAlign = TextAlign.Center
-                                                )
-                                            )
-                                            Spacer(modifier = Modifier.height(16.dp))
-                                            Button(onClick = {
-                                                navController.navigate("wrapped")
-                                            }) {
-                                                Text(stringResource(R.string.open))
-                                            }
-                                        }
-                                    } else {
-                                        ContainedLoadingIndicator()
-                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(MaterialShapes.Cookie9Sided.toShape())
+                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                    )
+                                    Icon(
+                                        painter = painterResource(R.drawable.arrow_forward),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(30.dp)
+                                    )
                                 }
                             }
                         }
@@ -898,7 +924,7 @@ fun HomeScreen(
 
                                 item(key = "speed_dial_list") {
                                     val targetItemSize = 160.dp
-                                    val availableWidth = maxWidth - 32.dp
+                                    val availableWidth = maxWidth - 24.dp
                                     val columns = (availableWidth / targetItemSize).toInt().coerceAtLeast(3)
                                     val rows = if (columns >= 6) 1 else if (columns >= 4) 2 else 3
                                     val itemsPerPage = columns * rows
@@ -915,8 +941,8 @@ fun HomeScreen(
                                     ) {
                                         HorizontalPager(
                                             state = pagerState,
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            pageSpacing = 16.dp,
+                                            contentPadding = PaddingValues(horizontal = 12.dp),
+                                            pageSpacing = 12.dp,
                                             modifier =
                                                 Modifier
                                                     .fillMaxWidth()
@@ -1055,22 +1081,27 @@ fun HomeScreen(
                                         if (pagerState.pageCount > 1) {
                                             Row(
                                                 modifier = Modifier
-                                                    .height(24.dp)
+                                                    .padding(top = 8.dp, bottom = 2.dp)
                                                     .fillMaxWidth(),
                                                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 repeat(pagerState.pageCount) { iteration ->
-                                                    val color = if (pagerState.currentPage == iteration)
+                                                    val isCurrent = pagerState.currentPage == iteration
+                                                    val color = if (isCurrent) {
                                                         MaterialTheme.colorScheme.primary
-                                                    else
-                                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                                    }
                                                     Box(
                                                         modifier = Modifier
-                                                            .padding(4.dp)
+                                                            .padding(horizontal = 3.dp)
                                                             .clip(CircleShape)
                                                             .background(color)
-                                                            .size(8.dp)
+                                                            .size(
+                                                                width = if (isCurrent) 14.dp else 6.dp,
+                                                                height = 6.dp,
+                                                            )
                                                     )
                                                 }
                                             }
@@ -1272,9 +1303,7 @@ fun HomeScreen(
 
                                 item(key = "community_playlists_content") {
                                     LazyRow(
-                                        contentPadding = WindowInsets.systemBars
-                                            .only(WindowInsetsSides.Horizontal)
-                                            .asPaddingValues(),
+                                        contentPadding = homeCarouselContentPadding(),
                                         modifier = Modifier.animateItem()
                                     ) {
                                         items(
@@ -1364,13 +1393,12 @@ fun HomeScreen(
                                     LazyHorizontalGrid(
                                         state = rememberLazyGridState(),
                                         rows = GridCells.Fixed(rows),
-                                        contentPadding = WindowInsets.systemBars.only(WindowInsetsSides.Horizontal)
-                                            .asPaddingValues(),
+                                        contentPadding = homeCarouselContentPadding(),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height((currentGridHeight + with(LocalDensity.current) {
-                                                MaterialTheme.typography.bodyLarge.lineHeight.toDp() * 2 +
-                                                        MaterialTheme.typography.bodyMedium.lineHeight.toDp() * 2
+                                            .height((currentGridHeight + 28.dp + with(LocalDensity.current) {
+                                                MaterialTheme.typography.bodyMedium.lineHeight.toDp() +
+                                                    MaterialTheme.typography.bodySmall.lineHeight.toDp()
                                             }) * rows)
                                             .animateItem()
                                     ) {
@@ -1421,9 +1449,7 @@ fun HomeScreen(
 
                                 item(key = "account_playlists_list") {
                                     LazyRow(
-                                        contentPadding = WindowInsets.systemBars
-                                            .only(WindowInsetsSides.Horizontal)
-                                            .asPaddingValues(),
+                                        contentPadding = homeCarouselContentPadding(),
                                         modifier = Modifier.animateItem()
                                     ) {
                                         items(
@@ -1570,9 +1596,7 @@ fun HomeScreen(
 
                                 item(key = "similar_to_list_${section.index}") {
                                     LazyRow(
-                                        contentPadding = WindowInsets.systemBars
-                                            .only(WindowInsetsSides.Horizontal)
-                                            .asPaddingValues(),
+                                        contentPadding = homeCarouselContentPadding(),
                                         modifier = Modifier.animateItem()
                                     ) {
                                         items(recommendation.items) { item ->
@@ -1712,9 +1736,7 @@ fun HomeScreen(
                                     // Render single row of wide video-style thumbnail items (16:9)
                                     item(key = "home_section_list_${section.index}") {
                                         LazyRow(
-                                            contentPadding = WindowInsets.systemBars
-                                                .only(WindowInsetsSides.Horizontal)
-                                                .asPaddingValues(),
+                                            contentPadding = homeCarouselContentPadding(),
                                             modifier = Modifier.animateItem()
                                         ) {
                                             items(sectionData.items) { item ->
@@ -1763,9 +1785,7 @@ fun HomeScreen(
                                     // Render mixed content as horizontal square grid items (albums, playlists, artists, etc.)
                                     item(key = "home_section_list_${section.index}") {
                                         LazyRow(
-                                            contentPadding = WindowInsets.systemBars
-                                                .only(WindowInsetsSides.Horizontal)
-                                                .asPaddingValues(),
+                                            contentPadding = homeCarouselContentPadding(),
                                             modifier = Modifier.animateItem()
                                         ) {
                                             items(sectionData.items) { item ->
@@ -1790,7 +1810,7 @@ fun HomeScreen(
                                 item(key = "mood_and_genres_list") {
                                     LazyHorizontalGrid(
                                         rows = GridCells.Fixed(4),
-                                        contentPadding = PaddingValues(6.dp),
+                                        contentPadding = homeCarouselContentPadding(),
                                         modifier = Modifier
                                             .height((MoodAndGenresButtonHeight + 12.dp) * 4 + 12.dp)
                                             .animateItem()
@@ -1814,54 +1834,8 @@ fun HomeScreen(
                     }
                 }
 
-                if (isLoading || homePage?.continuation != null && homePage?.sections?.isNotEmpty() == true) {
-                    item(key = "loading_shimmer") {
-                        ShimmerHost(
-                            modifier = Modifier.animateItem()
-                        ) {
-                            repeat(2) {
-                                TextPlaceholder(
-                                    height = 36.dp,
-                                    modifier = Modifier
-                                        .padding(12.dp)
-                                        .width(250.dp),
-                                )
-                                LazyRow(
-                                    contentPadding = WindowInsets.systemBars
-                                        .only(WindowInsetsSides.Horizontal)
-                                        .asPaddingValues(),
-                                ) {
-                                    items(4) {
-                                        GridItemPlaceHolder()
-                                    }
-                                }
-                            }
-
-                            TextPlaceholder(
-                                height = 36.dp,
-                                modifier = Modifier
-                                    .padding(vertical = 12.dp, horizontal = 12.dp)
-                                    .width(250.dp),
-                            )
-                            repeat(4) {
-                                Row {
-                                    repeat(2) {
-                                        TextPlaceholder(
-                                            height = MoodAndGenresButtonHeight,
-                                            shape = RoundedCornerShape(6.dp),
-                                            modifier = Modifier
-                                                .padding(horizontal = 12.dp)
-                                                .width(200.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
                 item(key = "bottom_spacer") {
-                    Spacer(modifier = Modifier.height(30.dp))
+                    Spacer(modifier = Modifier.height(48.dp))
                 }
             }
 
@@ -1904,9 +1878,21 @@ fun HomeScreen(
                         }
                     }
                 },
-                onRecognitionClick = {
-                    navController.navigate("recognition")
-                }
+                onRecognitionClick = if (!floatingNav) {
+                    {
+                        navController.navigate("recognition") {
+                            launchSingleTop = true
+                        }
+                    }
+                } else null,
+            )
+        }
+
+        if (showAnnouncementBottomSheet && announcement != null) {
+            HomeAnnouncementBottomSheet(
+                announcement = announcement,
+                repository = viewModel.announcementRepository,
+                onDismissRequest = { showAnnouncementBottomSheet = false },
             )
         }
     }

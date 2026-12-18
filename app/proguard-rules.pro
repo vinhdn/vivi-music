@@ -48,13 +48,6 @@
 -keepattributes *Annotation*
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 4. Kotlin Reflection
-##──────────────────────────────────────────────────────────────────────────────
--keep class kotlin.Metadata { *; }
--keep class kotlin.reflect.** { *; }
--dontwarn kotlin.reflect.**
-
-##──────────────────────────────────────────────────────────────────────────────
 ## 5. OkHttp / SSL / Logging
 ##──────────────────────────────────────────────────────────────────────────────
 -dontwarn javax.servlet.ServletContainerInitializer
@@ -94,11 +87,6 @@
 -dontwarn java.beans.PropertyDescriptor
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 9. Kuromoji (Japanese tokenizer)
-##──────────────────────────────────────────────────────────────────────────────
--keep class com.atilika.kuromoji.** { *; }
-
-##──────────────────────────────────────────────────────────────────────────────
 ## 10. Queue / Playback Persistence
 ##──────────────────────────────────────────────────────────────────────────────
 -keep class com.music.vivi.models.PersistQueue { *; }
@@ -133,13 +121,6 @@
 -keepclassmembers class com.music.vivi.recognition.VibraSignature {
     native <methods>;
 }
-
-##──────────────────────────────────────────────────────────────────────────────
-## 14. Ktor
-##──────────────────────────────────────────────────────────────────────────────
--keep class io.ktor.** { *; }
--keepclassmembers class io.ktor.** { *; }
--dontwarn io.ktor.**
 
 ##──────────────────────────────────────────────────────────────────────────────
 ## 15. Shazam Models
@@ -183,13 +164,16 @@
 -keepclassmembers class com.music.innertube.** { *; }
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 20. InnerTubeX Network Engine
-##──────────────────────────────────────────────────────────────────────────────
--keep class com.metrolist.innertubex.** { *; }
--keepclassmembers class com.metrolist.innertubex.** { *; }
--dontwarn com.metrolist.innertubex.**
-
-##──────────────────────────────────────────────────────────────────────────────
-## 21. Rhino / Java Scripting API
+## 20. Rhino / Java Scripting API
 ##──────────────────────────────────────────────────────────────────────────────
 -dontwarn javax.script.**
+
+##──────────────────────────────────────────────────────────────────────────────
+## 21. TubeX Stream Extractor & WebView JS Interfaces
+##──────────────────────────────────────────────────────────────────────────────
+-keep class com.vivimusic.tubex.** { *; }
+-keepclassmembers class com.vivimusic.tubex.** { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-dontwarn com.vivimusic.tubex.**

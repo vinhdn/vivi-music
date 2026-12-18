@@ -18,7 +18,7 @@ import kotlin.math.sin
 
 import com.music.innertube.models.IpVersion
 
-val IsFirstRunKey = booleanPreferencesKey("isFirstRun")
+val SetupWizardCompletedKey = booleanPreferencesKey("setup_wizard_completed")
 val EnableDynamicIconKey = booleanPreferencesKey("enableDynamicIcon")
 val EnableHighRefreshRateKey = booleanPreferencesKey("enableHighRefreshRate")
 val GitHubAccessTokenKey = stringPreferencesKey("gitHubAccessToken")
@@ -30,28 +30,37 @@ val PureBlackMiniPlayerKey = booleanPreferencesKey("pureBlackMiniPlayer")
 val MiniPlayerOutlineKey = booleanPreferencesKey("miniPlayerOutline")
 val SelectedFontKey = stringPreferencesKey("selected_font")
 val CustomFontPathKey = stringPreferencesKey("custom_font_path")
+val CustomFontLightPathKey = stringPreferencesKey("custom_font_light_path")
+val CustomFontMediumPathKey = stringPreferencesKey("custom_font_medium_path")
+val CustomFontSemiBoldPathKey = stringPreferencesKey("custom_font_semibold_path")
+val CustomFontBoldPathKey = stringPreferencesKey("custom_font_bold_path")
+val CustomFontExtraBoldPathKey = stringPreferencesKey("custom_font_extrabold_path")
 
 enum class AppFont(val value: String) {
+    POPPINS("poppins"),
     SYSTEM("system"),
-    SF_PRO("sf_pro"),
     OUTFIT("outfit"),
     PLUS_JAKARTA_SANS("plus_jakarta_sans"),
     CUSTOM("custom");
 
     companion object {
-        fun fromValue(value: String): AppFont = entries.find { it.value == value } ?: SYSTEM
+        fun fromValue(value: String): AppFont = entries.find { it.value == value } ?: POPPINS
     }
 }
 
 val DensityScaleKey = floatPreferencesKey("density_scale_factor")
 val CustomDensityScaleKey = floatPreferencesKey("custom_density_scale_value")
+val EnableLandscapeScalingKey = booleanPreferencesKey("enableLandscapeScaling")
 
-enum class DensityScale(val value: Float, val label: String) {
-    NATIVE(1.0f, "Native (100%)"),
-    SLIGHTLY_COMPACT(0.85f, "Slightly Compact (85%)"),
-    COMPACT(0.75f, "Compact (75%)"),
-    VERY_COMPACT(0.65f, "Very Compact (65%)"),
-    ULTRA_COMPACT(0.55f, "Ultra Compact (55%)");
+enum class DensityScale(val value: Float) {
+    EXTRA_LARGE(1.50f),
+    LARGE(1.25f),
+    SLIGHTLY_LARGE(1.15f),
+    NATIVE(1.0f),
+    SLIGHTLY_COMPACT(0.85f),
+    COMPACT(0.75f),
+    VERY_COMPACT(0.65f),
+    ULTRA_COMPACT(0.55f);
 
     companion object {
         fun fromValue(value: Float): DensityScale = entries.find { it.value == value } ?: NATIVE
@@ -61,18 +70,20 @@ enum class DensityScale(val value: Float, val label: String) {
 val DefaultOpenTabKey = stringPreferencesKey("defaultOpenTab")
 val SlimNavBarKey = booleanPreferencesKey("slimNavBar")
 val FloatingNavBarKey = booleanPreferencesKey("floatingNavBar")
+val FrostedBarsKey = booleanPreferencesKey("frostedBars")
+val FrostedMiniPlayerKey = booleanPreferencesKey("frostedMiniPlayer")
 val GridItemsSizeKey = stringPreferencesKey("gridItemSize")
 val SliderStyleKey = stringPreferencesKey("sliderStyle")
 val SquigglySliderKey = booleanPreferencesKey("squigglySlider")
 val SwipeToSongKey = booleanPreferencesKey("SwipeToSong")
 val SwipeToRemoveSongKey = booleanPreferencesKey("SwipeToRemoveSong")
 val UseNewPlayerDesignKey= booleanPreferencesKey("useNewPlayerDesign")
-val UsePlayerV2Key = booleanPreferencesKey("usePlayerV2")
 val UseExpressiveAlbumDesignKey = booleanPreferencesKey("useExpressiveAlbumDesign")
 val ExpressiveSongAlbumImageKey = booleanPreferencesKey("expressiveSongAlbumImage")
 val UseNewMiniPlayerDesignKey = booleanPreferencesKey("useNewMiniPlayerDesign")
 val UseAppleMiniPlayerKey = booleanPreferencesKey("useAppleMiniPlayer")
 val HidePlayerThumbnailKey = booleanPreferencesKey("hidePlayerThumbnail")
+val HidePlayerStatusBarKey = booleanPreferencesKey("hidePlayerStatusBar")
 val ShowPlayerThumbnailShadowKey = booleanPreferencesKey("showPlayerThumbnailShadow")
 val PlayerThumbnailShadowElevationKey = floatPreferencesKey("playerThumbnailShadowElevation")
 val ThumbnailCornerRadiusKey = floatPreferencesKey("thumbnailCornerRadius")
@@ -85,24 +96,27 @@ val DeveloperModeKey = booleanPreferencesKey("developerMode")
 val EnableSettingsPopupKey = booleanPreferencesKey("enableSettingsPopup")
 val HasStarredRepoKey = booleanPreferencesKey("hasStarredRepo")
 val LastSeenStarPromptVersionKey = stringPreferencesKey("lastSeenStarPromptVersion")
+val SuggestionCountryKey = stringPreferencesKey("suggestionCountry")
 
 enum class SliderStyle {
     DEFAULT,
     WAVY,
     SLIM,
-    EXPRESSIVE
+    THIN
 }
 
 const val SYSTEM_DEFAULT = "SYSTEM_DEFAULT"
 val AppLanguageKey = stringPreferencesKey("appLanguage")
 val ContentLanguageKey = stringPreferencesKey("contentLanguage")
 val ContentCountryKey = stringPreferencesKey("contentCountry")
-val SuggestionRegionKey = stringPreferencesKey("suggestionRegion")
 val EnableKugouKey = booleanPreferencesKey("enableKugou")
+val EnableYouTubeLyricsKey = booleanPreferencesKey("enableYouTubeLyrics")
 val EnableLrcLibKey = booleanPreferencesKey("enableLrclib")
 val EnableLrcRedKey = booleanPreferencesKey("enableLrcRed")
+val EnableLrcCxKey = booleanPreferencesKey("enableLrcCx")
 val EnableBetterLyricsKey = booleanPreferencesKey("enableBetterLyrics")
-val EnableMusixmatchKey = booleanPreferencesKey("enableMusixmatch")
+val EnableBetterLyricsPortatoKey = booleanPreferencesKey("enableBetterLyricsPortato")
+val EnableGeniusLyricsKey = booleanPreferencesKey("enableGeniusLyrics")
 val EnableSpotifyLyricsKey = booleanPreferencesKey("enableSpotifyLyrics")
 
 val EnableYouLyPlusKey = booleanPreferencesKey("enableYouLyPlus")
@@ -115,7 +129,6 @@ val HideYoutubeShortsKey = booleanPreferencesKey("hideYoutubeShorts")
 val ShowArtistDescriptionKey = booleanPreferencesKey("showArtistDescription")
 val ShowArtistSubscriberCountKey = booleanPreferencesKey("showArtistSubscriberCount")
 val ShowMonthlyListenersKey = booleanPreferencesKey("showMonthlyListeners")
-val ShowArtistVideoKey = booleanPreferencesKey("showArtistVideo")
 val ShowArtistBackgroundVideoKey = booleanPreferencesKey("showArtistBackgroundVideo")
 val ProxyEnabledKey = booleanPreferencesKey("proxyEnabled")
 val ProxyUrlKey = stringPreferencesKey("proxyUrl")
@@ -136,6 +149,8 @@ enum class AudioQuality {
 
 val AudioOffload = booleanPreferencesKey("enableOffload")
 val AudioTrackPlaybackParamsKey = booleanPreferencesKey("audioTrackPlaybackParams")
+val PlaybackTempoKey = floatPreferencesKey("playback_tempo")
+val PlaybackPitchKey = intPreferencesKey("playback_pitch")
 
 // JioSaavn streaming
 val EnableSaavnStreamingKey = booleanPreferencesKey("enableSaavnStreaming")
@@ -160,8 +175,6 @@ val CipherManualUpdate2Key = longPreferencesKey("cipher_manual_update_2")
 val CipherManualUpdate3Key = longPreferencesKey("cipher_manual_update_3")
 
 val EnableNotificationsKey = booleanPreferencesKey("enableNotifications")
-val NewReleaseNotificationsKey = booleanPreferencesKey("newReleaseNotifications")
-val TasteBasedReleaseNotificationsKey = booleanPreferencesKey("tasteBasedReleaseNotifications")
 
 
 val AutoBackupEnabledKey = booleanPreferencesKey("autoBackupEnabled")
@@ -193,6 +206,7 @@ val ShuffleModeKey = booleanPreferencesKey("shuffleMode")
 val SkipSilenceKey = booleanPreferencesKey("skipSilence")
 val SkipSilenceInstantKey = booleanPreferencesKey("skipSilenceInstant")
 val AudioNormalizationKey = booleanPreferencesKey("audioNormalization")
+val AdaptiveNetworkStreamingKey = booleanPreferencesKey("adaptiveNetworkStreaming")
 val AutoLoadMoreKey = booleanPreferencesKey("autoLoadMore")
 val DisableLoadMoreWhenRepeatAllKey = booleanPreferencesKey("disableLoadMoreWhenRepeatAll")
 val AutoDownloadOnLikeKey = booleanPreferencesKey("autoDownloadOnLike")
@@ -218,24 +232,31 @@ enum class CrossfadeCurve {
     EASE_OUT_CUBIC,
     SMOOTHSTEP;
 
-    fun fadeOut(t: Float): Float =
-        when (this) {
-            EQUAL_POWER -> cos((t * Math.PI / 2.0)).toFloat()
-            EASE_OUT_QUAD -> (1f - t) * (1f - t)
-            EASE_OUT_CUBIC -> 1f - t * t * t
-            SMOOTHSTEP -> 1f - (3f * t * t - 2f * t * t * t)
+    private fun phaseFor(t: Float): Double {
+        val u = t.coerceIn(0f, 1f)
+        val warped = when (this) {
+            EQUAL_POWER -> u
+            EASE_OUT_QUAD -> 1f - (1f - u) * (1f - u)
+            EASE_OUT_CUBIC -> {
+                val inv = 1f - u
+                1f - inv * inv * inv
+            }
+            SMOOTHSTEP -> u * u * (3f - 2f * u)
         }
+        return warped.toDouble() * (Math.PI / 2.0)
+    }
+
+    fun fadeOut(t: Float): Float =
+        cos(phaseFor(t)).toFloat().coerceIn(0f, 1f)
 
     fun fadeIn(t: Float): Float =
-        when (this) {
-            SMOOTHSTEP -> 3f * t * t - 2f * t * t * t
-            else -> sin((t * Math.PI / 2.0)).toFloat()
-        }
+        sin(phaseFor(t)).toFloat().coerceIn(0f, 1f)
 }
 
 val MaxImageCacheSizeKey = intPreferencesKey("maxImageCacheSize")
 val MaxSongCacheSizeKey = intPreferencesKey("maxSongCacheSize")
 val MaxSpotifyCanvasCacheSizeKey = intPreferencesKey("maxSpotifyCanvasCacheSize")
+val MaxMotionArtworkCacheSizeKey = intPreferencesKey("maxMotionArtworkCacheSize")
 
 val AlwaysShowSkipNextKey = booleanPreferencesKey("alwaysShowSkipNext")
 val DisableScreenTimeoutKey = booleanPreferencesKey("disableScreenTimeout")
@@ -340,7 +361,7 @@ val PreferredLyricsProviderKey = stringPreferencesKey("lyricsProvider")
 val LyricsProviderOrderKey = stringPreferencesKey("lyricsProviderOrder")
 val QueueEditLockKey = booleanPreferencesKey("queueEditLock")
 val ShowWrappedCardKey = booleanPreferencesKey("show_wrapped_card")
-val WrappedSeenKey = booleanPreferencesKey("wrapped_seen")
+val WrappedSeenKey = intPreferencesKey("wrapped_seen_year")
 val RandomizeHomeOrderKey = booleanPreferencesKey("randomizeHomeOrder")
 val AlbumCanvasEnabledKey = booleanPreferencesKey("albumCanvasEnabled")
 
@@ -490,7 +511,6 @@ enum class PreferredLyricsProvider {
     LRCLIB,
     KUGOU,
     BETTER_LYRICS,
-    MUSIXMATCH,
     YOULYPLUS,
     PAXSENIX,
     UNISON,
@@ -527,6 +547,7 @@ val HistoryDuration = floatPreferencesKey("historyDuration")
 
 val PlayerButtonsStyleKey = stringPreferencesKey("player_buttons_style")
 val PlayerBackgroundStyleKey = stringPreferencesKey("playerBackgroundStyle")
+val AppleMusicFitImageKey = booleanPreferencesKey("appleMusicFitImage")
 val MiniPlayerBackgroundStyleKey = stringPreferencesKey("miniPlayerBackgroundStyle")
 val ShowLyricsKey = booleanPreferencesKey("showLyrics")
 val SwipeLyricsKey = booleanPreferencesKey("swipeLyrics")
@@ -546,8 +567,13 @@ val LyricsRomanizeKyrgyzKey = booleanPreferencesKey("lyricsRomanizeKyrgyz")
 val LyricsRomanizeMacedonianKey = booleanPreferencesKey("lyricsRomanizeMacedonian")
 val LyricsRomanizeHindiKey = booleanPreferencesKey("lyricsRomanizeHindi")
 val LyricsRomanizePunjabiKey = booleanPreferencesKey("lyricsRomanizePunjabi")
+val LyricsRomanizeMalayalamKey = booleanPreferencesKey("lyricsRomanizeMalayalam")
+val LyricsRomanizeArabicKey = booleanPreferencesKey("lyricsRomanizeArabic")
+val LyricsRomanizeUrduKey = booleanPreferencesKey("lyricsRomanizeUrdu")
+val LyricsRomanizeAllKey = booleanPreferencesKey("lyricsRomanizeAll")
 val LyricsRomanizeAsMainKey = booleanPreferencesKey("lyricsRomanizeAsMain")
 val LyricsRomanizeCyrillicByLineKey = booleanPreferencesKey("lyricsRomanizeCyrillicByLine")
+val LyricsRomanizeKey = booleanPreferencesKey("lyricsRomanize")
 val TranslateLyricsKey = booleanPreferencesKey("translateLyrics")
 val LyricsPrioritizeSyncAccuracyKey = booleanPreferencesKey("lyricsPrioritizeSyncAccuracy")
 val OpenRouterApiKey = stringPreferencesKey("openRouterApiKey")
@@ -558,26 +584,13 @@ val TranslateModeKey = stringPreferencesKey("translateMode")
 val TranslateLanguageKey = stringPreferencesKey("translateLanguage")
 val DeeplApiKey = stringPreferencesKey("deeplApiKey")
 val DeeplFormalityKey = stringPreferencesKey("deeplFormality")
-val LyricsGlowEffectKey = booleanPreferencesKey("lyricsGlowEffect")
-val AppleMusicLyricsBlurKey = booleanPreferencesKey("appleMusicLyricsBlur")
-val LyricsStandardBlurKey = booleanPreferencesKey("lyricsStandardBlur")
 
 val LyricsAnimationStyleKey = stringPreferencesKey("lyricsAnimationStyle")
 enum class LyricsAnimationStyle {
     NONE,
-    FADE,
-    GLOW,
-    SLIDE,
-    KARAOKE,
-    APPLE,
-    APPLE_V2,
     VIVIMUSIC_1,
-    LYRICS_V2,
     METRO_LYRICS,
 }
-
-val LyricsTextSizeKey = floatPreferencesKey("lyricsTextSize")
-val LyricsLineSpacingKey = floatPreferencesKey("lyricsLineSpacing")
 
 val PlayerVolumeKey = floatPreferencesKey("playerVolume")
 val RepeatModeKey = intPreferencesKey("repeatMode")
@@ -594,7 +607,6 @@ val SpotifyCanvasEnabledKey = booleanPreferencesKey("spotifyCanvasEnabled")
 val DataSaverKey = booleanPreferencesKey("dataSaver")
 // Backup keys — store user's original values before Data Saver overrides them
 val DataSaverBackupCanvasKey        = booleanPreferencesKey("dataSaverBackupCanvas")
-val DataSaverBackupArtistVideoKey   = booleanPreferencesKey("dataSaverBackupArtistVideo")
 val DataSaverBackupArtistBgVideoKey = booleanPreferencesKey("dataSaverBackupArtistBgVideo")
 val DataSaverBackupAlbumCanvasKey   = booleanPreferencesKey("dataSaverBackupAlbumCanvas")
 
@@ -820,48 +832,4 @@ val CountryCodeToName =
         "VN" to "Vietnam",
         "YE" to "Yemen",
         "ZW" to "Zimbabwe",
-    )
-
-val SuggestionRegionSlugToName =
-    mapOf(
-        "system" to "System Default",
-        "us" to "Global (USA)",
-        "in" to "India",
-        "gb" to "United Kingdom",
-        "ca" to "Canada",
-        "au" to "Australia",
-        "jp" to "Japan",
-        "kr" to "South Korea",
-        "de" to "Germany",
-        "fr" to "France",
-        "br" to "Brazil",
-        "mx" to "Mexico",
-        "ru" to "Russia",
-        "it" to "Italy",
-        "es" to "Spain",
-        "nl" to "Netherlands",
-        "se" to "Sweden",
-        "no" to "Norway",
-        "dk" to "Denmark",
-        "fi" to "Finland",
-        "pl" to "Poland",
-        "tr" to "Turkey",
-        "za" to "South Africa",
-        "ng" to "Nigeria",
-        "id" to "Indonesia",
-        "my" to "Malaysia",
-        "ph" to "Philippines",
-        "th" to "Thailand",
-        "vn" to "Vietnam",
-        "tw" to "Taiwan",
-        "hk" to "Hong Kong",
-        "sg" to "Singapore",
-        "ar" to "Argentina",
-        "co" to "Colombia",
-        "cl" to "Chile",
-        "pe" to "Peru",
-        "eg" to "Egypt",
-        "sa" to "Saudi Arabia",
-        "ae" to "United Arab Emirates",
-        "il" to "Israel"
     )

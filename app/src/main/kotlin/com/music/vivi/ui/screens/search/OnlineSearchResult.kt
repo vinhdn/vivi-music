@@ -5,17 +5,37 @@
 
 package com.music.vivi.ui.screens.search
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.os.SystemClock
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -25,24 +45,37 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SearchBar
 import androidx.compose.material3.SearchBarDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,14 +84,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.music.innertube.YouTube.SearchFilter.Companion.FILTER_ALBUM
@@ -98,8 +140,8 @@ import com.music.vivi.utils.listItemShape
 import com.music.vivi.utils.rememberPreference
 import com.music.vivi.viewmodels.OnlineSearchViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.net.URLDecoder
 import java.net.URLEncoder
 import androidx.compose.ui.platform.LocalContext
 import com.music.vivi.utils.dataStore
@@ -124,6 +166,8 @@ fun OnlineSearchResult(
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
 
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val coroutineScope = rememberCoroutineScope()
     val lazyListState = rememberLazyListState()
 
@@ -131,6 +175,13 @@ fun OnlineSearchResult(
 
     // Whether the SearchBar is in its "active/expanded" state (showing suggestions)
     var searchActive by rememberSaveable { mutableStateOf(false) }
+    // Prevents Android 11 ViewRootImpl / adjustResize IME focus handoff from auto-expanding
+    // the collapsed SearchBar on entry; only becomes true on deliberate user interaction.
+    var userRequestedSearch by remember { mutableStateOf(false) }
+    var lastSubmittedQuery by remember { mutableStateOf("") }
+    var lastSubmittedAtMs by remember { mutableStateOf(0L) }
+    var clearFocusRequestCount by remember { mutableIntStateOf(0) }
+    var pendingSearchQuery by remember { mutableStateOf<String?>(null) }
 
     // Same animated padding as SearchScreen — pill expands edge-to-edge on activation
     val searchBarHorizontalPadding by animateDpAsState(
@@ -144,49 +195,126 @@ fun OnlineSearchResult(
         label = "SearchBarVerticalPadding"
     )
 
-    // Extract query from navigation arguments
-    val encodedQuery = navController.currentBackStackEntry?.arguments?.getString("query") ?: ""
-    val decodedQuery = remember(encodedQuery) {
-        try {
-            URLDecoder.decode(encodedQuery, "UTF-8")
-        } catch (e: Exception) {
-            encodedQuery
-        }
-    }
+    // Use the SavedStateHandle-backed query so exit transitions never read stale args
+    val decodedQuery = viewModel.query
 
-    var query by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+    var query by rememberSaveable(decodedQuery, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(decodedQuery, TextRange(decodedQuery.length)))
     }
 
-    val onSearch: (String) -> Unit = remember {
-        { searchQuery ->
-            if (searchQuery.isNotEmpty()) {
-                searchActive = false
-                navController.navigate("search/${URLEncoder.encode(searchQuery, "UTF-8")}") {
-                    popUpTo("search/${URLEncoder.encode(decodedQuery, "UTF-8")}") {
-                        inclusive = true
-                    }
+    var showVoiceSheet by remember { mutableStateOf(false) }
+    var voiceTranscript by remember { mutableStateOf("") }
+    var isListening by remember { mutableStateOf(false) }
+    var voiceError by remember { mutableStateOf<String?>(null) }
+    var voiceAttempt by remember { mutableStateOf(0) }
 
-                    if (!pauseSearchHistory) {
-                        coroutineScope.launch(Dispatchers.IO) {
-                            database.query {
-                                insert(SearchHistory(query = searchQuery))
-                            }
-                        }
-                    }
-                }
+    val beginVoiceListening: () -> Unit = {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            voiceTranscript = ""
+            voiceError = null
+            isListening = true
+            voiceAttempt++
+            showVoiceSheet = true
+        } else {
+            Toast.makeText(context, R.string.voice_search_not_available, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            beginVoiceListening()
+        } else {
+            Toast.makeText(context, R.string.voice_search_permission_denied, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(clearFocusRequestCount) {
+        if (clearFocusRequestCount > 0) {
+            keyboardController?.hide()
+            runCatching { focusManager.clearFocus() }
+        }
+    }
+
+    LaunchedEffect(pendingSearchQuery) {
+        val searchQuery = pendingSearchQuery ?: return@LaunchedEffect
+        pendingSearchQuery = null
+
+        keyboardController?.hide()
+        runCatching { focusManager.clearFocus() }
+        kotlinx.coroutines.yield()
+
+        navController.navigate("search/${URLEncoder.encode(searchQuery, "UTF-8")}") {
+            popUpTo("search/{query}") {
+                inclusive = true
             }
         }
     }
 
-    // Sync query text when navigating to a new search result
+    val dismissSearchBar: () -> Unit = remember(keyboardController) {
+        {
+            userRequestedSearch = false
+            searchActive = false
+            keyboardController?.hide()
+            clearFocusRequestCount++
+        }
+    }
+
+    val onSearch: (String) -> Unit = remember(pauseSearchHistory) {
+        { rawQuery ->
+            val searchQuery = rawQuery.trim()
+            val now = SystemClock.uptimeMillis()
+            val isDuplicate = searchQuery == lastSubmittedQuery && (now - lastSubmittedAtMs) < 400L
+
+            if (searchQuery.isNotEmpty() && !isDuplicate) {
+                lastSubmittedQuery = searchQuery
+                lastSubmittedAtMs = now
+                dismissSearchBar()
+
+                if (!pauseSearchHistory) {
+                    database.query {
+                        insert(SearchHistory(query = searchQuery))
+                    }
+                }
+
+                pendingSearchQuery = searchQuery
+            }
+        }
+    }
+
+    // Sync query text only when navigating to a different search result (preserves user clear across tab switches)
+    // and ensure search results always open collapsed with keyboard/focus dismissed (Android 11 IME fix)
+    var lastSyncedQuery by rememberSaveable { mutableStateOf(decodedQuery) }
     LaunchedEffect(decodedQuery) {
-        query = TextFieldValue(decodedQuery, TextRange(decodedQuery.length))
+        userRequestedSearch = false
+        searchActive = false
+        if (decodedQuery != lastSyncedQuery) {
+            lastSyncedQuery = decodedQuery
+            query = TextFieldValue(decodedQuery, TextRange(decodedQuery.length))
+        }
+        keyboardController?.hide()
+        runCatching { focusManager.clearFocus() }
+        delay(300L)
+        if (!userRequestedSearch && !searchActive) {
+            keyboardController?.hide()
+            runCatching { focusManager.clearFocus() }
+        }
+    }
+
+    // Reset transient tap flag if the user tapped a non-activating control (e.g., clear button)
+    LaunchedEffect(userRequestedSearch, searchActive) {
+        if (userRequestedSearch && !searchActive) {
+            delay(350L)
+            if (!searchActive) {
+                userRequestedSearch = false
+            }
+        }
     }
 
     // Hardware back when suggestions overlay is open — dismiss it first
     BackHandler(enabled = searchActive) {
-        searchActive = false
+        dismissSearchBar()
     }
 
     val searchFilter by viewModel.filter.collectAsState()
@@ -304,17 +432,44 @@ fun OnlineSearchResult(
 
     Scaffold(
         topBar = {
-            SearchBar(
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = searchBarHorizontalPadding.coerceAtLeast(0.dp),
+                        vertical = searchBarVerticalPadding.coerceAtLeast(0.dp),
+                    )
+            ) {
+                SearchBar(
                     query = query.text,
                     onQueryChange = { newText ->
                         query = TextFieldValue(newText, TextRange(newText.length))
                     },
                     onSearch = { searchQuery ->
                         onSearch(searchQuery)
-                        searchActive = false
                     },
                     active = searchActive,
-                    onActiveChange = { searchActive = it },
+                    onActiveChange = { nextActive ->
+                        if (nextActive) {
+                            if (userRequestedSearch) {
+                                searchActive = true
+                            } else {
+                                // Reject stray OS/window focus activation asynchronously to avoid
+                                // re-entrant FocusTransactionManager crashes inside onFocusChanged.
+                                keyboardController?.hide()
+                                clearFocusRequestCount++
+                            }
+                        } else {
+                            dismissSearchBar()
+                        }
+                    },
+                    shape = if (searchActive) {
+                        SearchBarDefaults.inputFieldShape
+                    } else {
+                        RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = 6.dp, bottomEnd = 6.dp)
+                    },
                     placeholder = {
                         Text(
                             text = stringResource(R.string.search_yt_music),
@@ -326,8 +481,9 @@ fun OnlineSearchResult(
                         IconButton(
                             onClick = {
                                 if (searchActive) {
-                                    searchActive = false
+                                    dismissSearchBar()
                                 } else {
+                                    userRequestedSearch = true
                                     searchActive = true
                                 }
                             }
@@ -342,9 +498,14 @@ fun OnlineSearchResult(
                         }
                     },
                     trailingIcon = {
-                        if (query.text.isNotEmpty()) {
+                        if (searchActive && query.text.isNotEmpty()) {
                             IconButton(
-                                onClick = { query = TextFieldValue("") }
+                                onClick = {
+                                    query = TextFieldValue("")
+                                    if (!searchActive) {
+                                        userRequestedSearch = false
+                                    }
+                                }
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.close),
@@ -358,12 +519,19 @@ fun OnlineSearchResult(
                         containerColor = if (pureBlack)
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
                         else
-                            MaterialTheme.colorScheme.surfaceVariant
+                            MaterialTheme.colorScheme.surfaceContainerHigh
                     ),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = searchBarHorizontalPadding)
-                        .padding(vertical = searchBarVerticalPadding)
+                        .weight(1f)
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial
+                                )
+                                userRequestedSearch = true
+                            }
+                        }
                 ) {
                     // Content shown inside the SearchBar when active (expanded):
                     // reuses the same OnlineSearchScreen suggestion list
@@ -373,12 +541,43 @@ fun OnlineSearchResult(
                         navController = navController,
                         onSearch = { searchQuery ->
                             onSearch(searchQuery)
-                            searchActive = false
                         },
-                        onDismiss = { searchActive = false },
+                        onDismiss = { dismissSearchBar() },
                         pureBlack = pureBlack
                     )
                 }
+
+                AnimatedVisibility(
+                    visible = !searchActive,
+                    enter = fadeIn() + expandHorizontally(),
+                    exit = fadeOut() + shrinkHorizontally()
+                ) {
+                    Surface(
+                        onClick = {
+                            if (query.text.isNotEmpty()) {
+                                query = TextFieldValue("")
+                            } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                beginVoiceListening()
+                            } else {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 28.dp, bottomEnd = 28.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier
+                            .windowInsetsPadding(SearchBarDefaults.windowInsets.only(WindowInsetsSides.Top))
+                            .size(SearchBarDefaults.InputFieldHeight)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(if (query.text.isNotEmpty()) R.drawable.close else R.drawable.mic),
+                                contentDescription = if (query.text.isNotEmpty()) null else stringResource(R.string.voice_search)
+                            )
+                        }
+                    }
+                }
+            }
         },
         containerColor = if (pureBlack) Color.Black else MaterialTheme.colorScheme.background
     ) { paddingValues ->
@@ -419,14 +618,14 @@ fun OnlineSearchResult(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (searchFilter == null) {
-                    searchSummary?.summaries?.forEach { summary ->
-                        item {
+                    searchSummary?.summaries?.forEachIndexed { summaryIndex, summary ->
+                        item(key = "summary_header_$summaryIndex") {
                             NavigationTitle(summary.title)
                         }
 
                         itemsIndexed(
                             items = summary.items,
-                            key = { index, item -> "${summary.title}/${item.id}/$index" },
+                            key = { index, item -> "summary_${summaryIndex}_${item.id}_$index" },
                         ) { index, item ->
                             ytItemContent(item, index, summary.items.size)
                         }
@@ -441,11 +640,12 @@ fun OnlineSearchResult(
                         }
                     }
                 } else {
+                    val filteredItems = itemsPage?.items.orEmpty().distinctBy { it.id }
                     itemsIndexed(
-                        items = itemsPage?.items.orEmpty().distinctBy { it.id },
-                        key = { _, it -> "filtered_${it.id}" },
+                        items = filteredItems,
+                        key = { index, it -> "filtered_${it.id}_$index" },
                     ) { index, item ->
-                        ytItemContent(item, index, itemsPage?.items.orEmpty().distinctBy { it.id }.size)
+                        ytItemContent(item, index, filteredItems.size)
                     }
 
                     if (itemsPage?.continuation != null) {
@@ -486,6 +686,135 @@ fun OnlineSearchResult(
 
                 item(key = "bottom_spacer") {
                     Spacer(modifier = Modifier.height(MiniPlayerHeight + MiniPlayerBottomSpacing + NavigationBarHeight))
+                }
+            }
+        }
+    }
+
+    if (showVoiceSheet) {
+        DisposableEffect(voiceAttempt) {
+            val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    isListening = true
+                    voiceError = null
+                }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {
+                    isListening = false
+                }
+                override fun onError(error: Int) {
+                    isListening = false
+                    voiceError = context.getString(R.string.voice_search_no_match)
+                }
+                override fun onResults(results: Bundle?) {
+                    isListening = false
+                    val spoken = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull { it.isNotBlank() }
+                    if (!spoken.isNullOrBlank()) {
+                        showVoiceSheet = false
+                        query = TextFieldValue(spoken, TextRange(spoken.length))
+                        searchActive = false
+                        onSearch(spoken)
+                    } else {
+                        voiceError = context.getString(R.string.voice_search_no_match)
+                    }
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull { it.isNotBlank() }
+                    if (!partial.isNullOrBlank()) {
+                        voiceTranscript = partial
+                    }
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            }
+            recognizer.startListening(intent)
+            onDispose {
+                recognizer.destroy()
+            }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { showVoiceSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(MaterialShapes.Cookie9Sided.toShape())
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.mic),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.voice_search),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = voiceError ?: voiceTranscript.ifBlank { stringResource(R.string.voice_search_listening) },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (isListening) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp),
+                        strokeCap = StrokeCap.Round
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(onClick = { showVoiceSheet = false }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                    if (!isListening) {
+                        Button(onClick = {
+                            voiceTranscript = ""
+                            voiceError = null
+                            isListening = true
+                            voiceAttempt++
+                        }) {
+                            Text(stringResource(R.string.voice_search_try_again))
+                        }
+                    }
                 }
             }
         }

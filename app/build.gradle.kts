@@ -157,7 +157,7 @@ buildTypes {
             signingConfigs.getByName("debug")
         isMinifyEnabled = true
         isShrinkResources = true
-        isCrunchPngs = false
+        isCrunchPngs = true
         isDebuggable = false
         proguardFiles(
             getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -203,6 +203,7 @@ buildTypes {
         warningsAsErrors = false
         abortOnError = false
         checkDependencies = false
+        disable += "ExtraTranslation"
     }
 
     androidResources {
@@ -272,9 +273,11 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.util)
-    implementation(libs.compose.ui.tooling)
+    debugImplementation(libs.compose.ui.tooling)
     implementation(libs.compose.animation)
     implementation(libs.compose.reorderable)
+    implementation(libs.haze)
+    implementation(libs.haze.blur)
 
     implementation(libs.viewmodel)
     implementation(libs.viewmodel.compose)
@@ -309,17 +312,15 @@ dependencies {
     "gmsImplementation"(libs.cast.framework)
 
     implementation(libs.room.runtime)
-    // Kuromoji is only bundled in the "full" edition; the "tiny" edition falls back
-    // to showing the original Japanese text (see JapaneseTokenizer per source set).
+    // Kuromoji stays in the full edition for offline Japanese romanization; the tiny edition
+    // uses the lightweight online helper instead (see JapaneseTokenizer per source set).
     "fullImplementation"(libs.kuromoji.ipadic)
-    implementation(libs.tinypinyin)
     ksp(libs.room.compiler)
     implementation(libs.room.ktx)
 
     implementation(libs.apache.lang3)
 
     implementation(libs.hilt)
-    implementation(libs.jsoup)
     ksp(libs.hilt.compiler)
 
     implementation(project(":innertube"))
@@ -332,8 +333,7 @@ dependencies {
     implementation(project(":spotify"))
     implementation(project(":lyricsProvider"))
 
-    implementation(libs.innertubex)
-    implementation(libs.expressivelab)
+    implementation(libs.tubex)
 
 
 
@@ -350,8 +350,6 @@ dependencies {
     coreLibraryDesugaring(libs.desugaring)
     implementation(libs.timber)
     implementation(libs.smoothCorner)
-    implementation(libs.lottie.compose)
-    implementation(libs.haze)
     implementation(libs.work.runtime.ktx)
     implementation(libs.androidx.core.splashscreen)
 
