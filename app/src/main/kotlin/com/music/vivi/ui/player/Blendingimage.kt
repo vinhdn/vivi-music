@@ -32,6 +32,7 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.toBitmap
+import com.music.vivi.BuildConfig
 import com.music.vivi.ui.utils.resize
 import com.music.vivi.ui.utils.isLetterboxedYtThumbnail
 import kotlinx.coroutines.Dispatchers
@@ -135,6 +136,7 @@ fun Blendingimage(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val artworkSize = if (BuildConfig.LITE_MODE) 400 else 800
 
     var coverA by remember(fromCoverUrl) { mutableStateOf(fromCoverUrl?.let { bitmapCache.get(it) }) }
     var coverB by remember(toCoverUrl) { mutableStateOf(toCoverUrl?.let { bitmapCache.get(it) }) }
@@ -148,7 +150,7 @@ fun Blendingimage(
             } else {
                 withContext(Dispatchers.IO) {
                     val req = ImageRequest.Builder(context)
-                        .data(fromCoverUrl.resize(800, 800))
+                        .data(fromCoverUrl.resize(artworkSize, artworkSize))
                         .allowHardware(false)
                         .build()
                     context.imageLoader.execute(req).image?.toBitmap()?.let {
@@ -165,7 +167,7 @@ fun Blendingimage(
         if (!nextCoverUrl.isNullOrBlank() && bitmapCache.get(nextCoverUrl) == null) {
             withContext(Dispatchers.IO) {
                 val req = ImageRequest.Builder(context)
-                    .data(nextCoverUrl.resize(800, 800))
+                    .data(nextCoverUrl.resize(artworkSize, artworkSize))
                     .allowHardware(false)
                     .build()
                 context.imageLoader.execute(req).image?.toBitmap()?.let {
@@ -184,7 +186,7 @@ fun Blendingimage(
             } else {
                 withContext(Dispatchers.IO) {
                     val req = ImageRequest.Builder(context)
-                        .data(toCoverUrl.resize(800, 800))
+                        .data(toCoverUrl.resize(artworkSize, artworkSize))
                         .allowHardware(false)
                         .build()
                     context.imageLoader.execute(req).image?.toBitmap()?.let {

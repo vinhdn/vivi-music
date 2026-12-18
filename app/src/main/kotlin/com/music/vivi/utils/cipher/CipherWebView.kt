@@ -27,7 +27,7 @@ import kotlin.coroutines.resumeWithException
  */
 class CipherWebView private constructor(
     context: Context,
-    private val playerJs: String,
+    playerJs: String,
     private val sigInfo: FunctionNameExtractor.SigFunctionInfo?,
     private val nFuncInfo: FunctionNameExtractor.NFunctionInfo?,
     private val initContinuation: Continuation<CipherWebView>,
@@ -91,9 +91,10 @@ class CipherWebView private constructor(
         }
 
         Timber.tag(TAG).d("WebView settings configured")
+        loadPlayerJsFromFile(playerJs)
     }
 
-    private fun loadPlayerJsFromFile() {
+    private fun loadPlayerJsFromFile(playerJs: String) {
         val sigFuncName = sigInfo?.name
         val nFuncName = nFuncInfo?.name
         val nArrayIdx = nFuncInfo?.arrayIndex
@@ -162,26 +163,39 @@ class CipherWebView private constructor(
             Timber.tag(TAG).v("  Export[$idx]: ${stmt.take(80)}...")
         }
 
-        val modifiedJs = if (exports.isNotEmpty()) {
-            val exportCode = "; " + exports.joinToString(" ")
-            val modified = playerJs.replace("})(_yt_player);", "$exportCode })(_yt_player);")
-            if (modified == playerJs) {
-                Timber.tag(TAG).w("Export injection point '})(_yt_player);' not found, appending exports")
-                playerJs + "\n" + exportCode
-            } else {
-                Timber.tag(TAG).d("Exports injected into IIFE closure")
-                modified
-            }
-        } else {
-            Timber.tag(TAG).w("No exports to inject")
-            playerJs
-        }
+        val exportCode = if (exports.isNotEmpty()) "; " + exports.joinToString(" ") else ""
+        val injectionMarker = "})(_yt_player);"
 
         val cacheDir = File(webView.context.cacheDir, "cipher")
         cacheDir.mkdirs()
         val playerJsFile = File(cacheDir, "player.js")
-        playerJsFile.writeText(modifiedJs)
-        Timber.tag(TAG).d("Player.js written to cache: ${playerJsFile.absolutePath} (${modifiedJs.length} chars)")
+        // Stream the modified player to disk instead of building another full-size string.
+        // player.js is a few MB; a second copy of it can OOM low-RAM head units.
+        playerJsFile.bufferedWriter().use { writer ->
+            if (exports.isEmpty()) {
+                writer.write(playerJs)
+            } else {
+                var from = 0
+                var injected = false
+                while (true) {
+                    val idx = playerJs.indexOf(injectionMarker, from)
+                    if (idx < 0) break
+                    injected = true
+                    writer.write(playerJs, from, idx - from)
+                    writer.write(exportCode)
+                    writer.write(" ")
+                    writer.write(injectionMarker)
+                    from = idx + injectionMarker.length
+                }
+                writer.write(playerJs, from, playerJs.length - from)
+                if (!injected) {
+                    Timber.tag(TAG).w("Export injection point '$injectionMarker' not found, appending exports")
+                    writer.write("\n")
+                    writer.write(exportCode)
+                }
+            }
+        }
+        Timber.tag(TAG).d("Player.js written to cache: ${playerJsFile.absolutePath} (${playerJsFile.length()} bytes)")
 
         // Build HTML with comprehensive discovery and validation
         val html = buildDiscoveryHtml()
@@ -520,7 +534,6 @@ function discoverAndInit() {
             return withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine { cont ->
                     val wv = CipherWebView(context, playerJs, sigInfo, nFuncInfo, cont)
-                    wv.loadPlayerJsFromFile()
                 }
             }
         }

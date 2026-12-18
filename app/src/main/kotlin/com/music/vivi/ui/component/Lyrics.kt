@@ -2700,7 +2700,11 @@ fun Lyrics(
                 withContext(Dispatchers.IO) {
                     try {
                         val loader = ImageLoader(context)
-                        val req = ImageRequest.Builder(context).data(coverUrl).allowHardware(false).build()
+                        val req = ImageRequest.Builder(context)
+                            .data(coverUrl)
+                            .size(100, 100)
+                            .allowHardware(false)
+                            .build()
                         val result = loader.execute(req)
                         val bmp = result.image?.toBitmap()
                         if (bmp != null) {

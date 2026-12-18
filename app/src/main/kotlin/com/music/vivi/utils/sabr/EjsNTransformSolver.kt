@@ -106,7 +106,7 @@ object EjsNTransformSolver {
 
     class SolverWebView private constructor(
         context: Context,
-        private val playerJs: String,
+        playerJs: String,
         private val initContinuation: Continuation<SolverWebView>,
     ) {
         private val webView = WebView(context)
@@ -136,9 +136,11 @@ object EjsNTransformSolver {
                     return super.onConsoleMessage(m)
                 }
             }
+
+            loadSolverAndPlayer(playerJs)
         }
 
-        private fun loadSolverAndPlayer() {
+        private fun loadSolverAndPlayer(playerJs: String) {
             val cacheDir = File(webView.context.cacheDir, "ejs_solver")
             cacheDir.mkdirs()
 
@@ -302,7 +304,6 @@ function transformN(nValue) {
                 return withContext(Dispatchers.Main) {
                     suspendCancellableCoroutine { cont ->
                         val sv = SolverWebView(context, playerJs, cont)
-                        sv.loadSolverAndPlayer()
                     }
                 }
             }

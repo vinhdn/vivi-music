@@ -32,6 +32,10 @@ object PlayerJsFetcher {
 
     private fun getHashFile(): File = File(getCacheDir(), "current_hash.txt")
 
+    // One shared copy of player.js for both cipher WebViews; each copy is several MB.
+    private var memoryCache: Pair<String, String>? = null
+    private var memoryCacheTimestamp = 0L
+
     suspend fun getPlayerJs(forceRefresh: Boolean = false): Pair<String, String>? = withContext(Dispatchers.IO) {
         try {
             val cacheDir = getCacheDir()
@@ -39,6 +43,12 @@ object PlayerJsFetcher {
 
             // Check cache first (unless forced refresh)
             if (!forceRefresh) {
+                memoryCache?.let { cached ->
+                    if (System.currentTimeMillis() - memoryCacheTimestamp <= CACHE_TTL_MS) {
+                        Timber.tag(TAG).d("Using in-memory player JS (hash=${cached.second})")
+                        return@withContext cached
+                    }
+                }
                 val cached = readFromCache()
                 if (cached != null) {
                     Timber.tag(TAG).d("Using cached player JS (hash=${cached.second})")
@@ -64,8 +74,11 @@ object PlayerJsFetcher {
 
             // Cache the result
             writeToCache(hash, playerJs)
+            val result = Pair(playerJs, hash)
+            memoryCache = result
+            memoryCacheTimestamp = System.currentTimeMillis()
 
-            Pair(playerJs, hash)
+            result
         } catch (e: Exception) {
             Timber.tag(TAG).e(e, "getPlayerJs exception: ${e.message}")
             null
@@ -74,6 +87,8 @@ object PlayerJsFetcher {
 
     fun invalidateCache() {
         try {
+            memoryCache = null
+            memoryCacheTimestamp = 0L
             val cacheDir = getCacheDir()
             if (cacheDir.exists()) {
                 cacheDir.listFiles()?.forEach { it.delete() }
@@ -107,7 +122,10 @@ object PlayerJsFetcher {
             val playerJs = cacheFile.readText()
             if (playerJs.isEmpty()) return null
 
-            return Pair(playerJs, hash)
+            val result = Pair(playerJs, hash)
+            memoryCache = result
+            memoryCacheTimestamp = System.currentTimeMillis()
+            return result
         } catch (e: Exception) {
             Timber.tag(TAG).e(e, "Error reading cache: ${e.message}")
             return null
