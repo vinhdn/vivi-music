@@ -1647,6 +1647,35 @@ class MusicService :
         }
     }
 
+    private fun List<MediaItem>.withoutUnplayable(): List<MediaItem> =
+        filterNot { PlaybackAvailability.isUnplayable(it.mediaId) }
+
+    private fun Queue.Status.withoutUnplayable(): Queue.Status {
+        val playable = items.withoutUnplayable()
+        if (playable.size == items.size) return this
+        val currentId = items.getOrNull(mediaItemIndex)?.mediaId
+        val newIndex = if (playable.isEmpty()) {
+            0
+        } else {
+            playable.indexOfFirst { it.mediaId == currentId }
+                .takeIf { it >= 0 }
+                ?: mediaItemIndex.coerceIn(0, playable.lastIndex)
+        }
+        return copy(items = playable, mediaItemIndex = newIndex)
+    }
+
+    private fun removeMediaItemById(mediaId: String) {
+        for (i in player.mediaItemCount - 1 downTo 0) {
+            if (player.getMediaItemAt(i).mediaId == mediaId) {
+                player.removeMediaItem(i)
+            }
+        }
+    }
+
+    private fun notifyUnavailable() {
+        Toast.makeText(this, getString(R.string.error_song_unavailable), Toast.LENGTH_LONG).show()
+    }
+
     private fun skipOnError() {
         /**
          * Auto skip to the next media item on error.
@@ -1886,7 +1915,7 @@ class MusicService :
             if (!isActive || currentQueue != queue) return@launch
             if (queue.preloadItem != null && player.playbackState == STATE_IDLE) return@launch
 
-            val initialStatus = initialStatusResult.getOrNull()
+            val initialStatus = initialStatusResult.getOrNull()?.withoutUnplayable()
             if (initialStatus == null || initialStatus.items.isEmpty()) {
                 Timber.tag(TAG).w(
                     initialStatusResult.exceptionOrNull(),
@@ -2288,9 +2317,14 @@ class MusicService :
     }
 
     fun playNext(items: List<MediaItem>) {
+        val playableItems = items.withoutUnplayable()
+        if (playableItems.isEmpty()) {
+            notifyUnavailable()
+            return
+        }
         // If queue is empty or player is idle, play immediately instead
         if (player.mediaItemCount == 0 || player.playbackState == STATE_IDLE) {
-            player.setMediaItems(items)
+            player.setMediaItems(playableItems)
             player.prepare()
             // Don't start local playback if casting
             if (castConnectionHandler?.isCasting?.value != true) {
@@ -2301,7 +2335,7 @@ class MusicService :
 
         // Remove duplicates if enabled
         if (dataStore.get(PreventDuplicateTracksInQueueKey, false)) {
-            val itemIds = items.map { it.mediaId }.toSet()
+            val itemIds = playableItems.map { it.mediaId }.toSet()
             val indicesToRemove = mutableListOf<Int>()
             val currentIndex = player.currentMediaItemIndex
 
@@ -2321,7 +2355,7 @@ class MusicService :
         val shuffleEnabled = player.shuffleModeEnabled
 
         // Insert items immediately after the current item in the window/index space
-        player.addMediaItems(insertIndex, items)
+        player.addMediaItems(insertIndex, playableItems)
         player.prepare()
 
         if (shuffleEnabled) {
@@ -2331,8 +2365,8 @@ class MusicService :
                 val size = timeline.windowCount
                 val currentIndex = player.currentMediaItemIndex
 
-                // Newly inserted indices are a contiguous range [insertIndex, insertIndex + items.size)
-                val newIndices = (insertIndex until (insertIndex + items.size)).toSet()
+                // Newly inserted indices are a contiguous range [insertIndex, insertIndex + playableItems.size)
+                val newIndices = (insertIndex until (insertIndex + playableItems.size)).toSet()
 
                 // Collect existing shuffle traversal order excluding current index
                 val orderAfter = mutableListOf<Int>()
@@ -2353,7 +2387,7 @@ class MusicService :
                 prevList.reverse() // preserve original forward order
 
                 // Build new shuffle order: played -> current -> newly inserted -> remaining
-                val nextBlock = (insertIndex until (insertIndex + items.size)).toList()
+                val nextBlock = (insertIndex until (insertIndex + playableItems.size)).toList()
                 val finalOrder = IntArray(size)
                 var pos = 0
                 prevList
@@ -2406,9 +2440,14 @@ class MusicService :
     }
 
     fun addToQueue(items: List<MediaItem>) {
+        val playableItems = items.withoutUnplayable()
+        if (playableItems.isEmpty()) {
+            notifyUnavailable()
+            return
+        }
         // Remove duplicates if enabled
         if (dataStore.get(PreventDuplicateTracksInQueueKey, false)) {
-            val itemIds = items.map { it.mediaId }.toSet()
+            val itemIds = playableItems.map { it.mediaId }.toSet()
             val indicesToRemove = mutableListOf<Int>()
             val currentIndex = player.currentMediaItemIndex
 
@@ -2424,7 +2463,7 @@ class MusicService :
             }
         }
 
-        player.addMediaItems(items)
+        player.addMediaItems(playableItems)
         if (player.shuffleModeEnabled) {
             val shufflePlaylistFirst = dataStore.get(ShufflePlaylistFirstKey, false)
             applyShuffleOrder(player.currentMediaItemIndex, player.mediaItemCount, shufflePlaylistFirst)
@@ -2823,6 +2862,7 @@ class MusicService :
                     queueAtScheduleTime.nextPage()
                         .filterExplicit(dataStore.get(HideExplicitKey, false))
                         .filterVideoSongs(dataStore.get(HideVideoSongsKey, false))
+                        .withoutUnplayable()
                 }
                 // The user may have started a different queue while this page was in flight;
                 // appending the old queue's songs onto the new one would mix both.
@@ -3394,9 +3434,15 @@ class MusicService :
                     "Stream resolution failed for $mediaId — all clients exhausted. " +
                     "Stopping immediately (skipping retry loop)."
                 )
-                Toast.makeText(this, getString(R.string.error_song_unavailable), Toast.LENGTH_LONG).show()
-                if (mediaId != null) markSongAsFailed(mediaId)
+                if (mediaId != null) {
+                    markSongAsFailed(mediaId)
+                    scope.launch { PlaybackAvailability.markUnplayable(mediaId) }
+                }
+                notifyUnavailable()
                 handleFinalFailure()
+                if (mediaId != null) {
+                    removeMediaItemById(mediaId)
+                }
                 return
             }
             isAudioRendererError(error) -> {

@@ -131,6 +131,7 @@ import com.music.vivi.db.entities.Playlist
 import com.music.vivi.db.entities.Song
 import com.music.vivi.extensions.toMediaItem
 import com.music.vivi.models.MediaMetadata
+import com.music.vivi.playback.PlaybackAvailability
 import com.music.vivi.playback.queues.LocalAlbumRadio
 import com.music.vivi.ui.utils.buildThumbnailUrlCandidates
 import com.music.vivi.ui.utils.resize
@@ -149,6 +150,12 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 const val ActiveBoxAlpha = 0.6f
+
+@Composable
+private fun rememberUnplayableSongIds(): Set<String> {
+    val ids by PlaybackAvailability.unplayableSongIds.collectAsState()
+    return ids
+}
 
 @Composable
 fun currentGridThumbnailHeight(): Dp {
@@ -443,6 +450,7 @@ fun SongListItem(
     shape: Shape = RectangleShape,
     backgroundColor: Color = Color.Unspecified,
 ) {
+    if (song.id in rememberUnplayableSongIds()) return
     val swipeEnabled by rememberPreference(SwipeToSongKey, defaultValue = false)
 
     val content: @Composable () -> Unit = {
@@ -500,6 +508,7 @@ fun ExpressiveSongRow(
     trailingContent: @Composable RowScope.() -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    if (song.id in rememberUnplayableSongIds()) return
     val backgroundColor = when {
         isActive -> MaterialTheme.colorScheme.secondaryContainer
         isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
@@ -665,7 +674,7 @@ fun SongGridItem(
     isActive: Boolean = false,
     isPlaying: Boolean = false,
     fillMaxWidth: Boolean = false,
-) = GridItem(
+) = if (song.id in rememberUnplayableSongIds()) Unit else GridItem(
     title = {
         Text(
             text = song.song.title,
@@ -1163,6 +1172,7 @@ fun MediaMetadataListItem(
     subtitleColor: Color = Color.Unspecified,
     trailingContent: @Composable RowScope.() -> Unit = {},
 ) {
+    if (mediaMetadata.id in rememberUnplayableSongIds()) return
     ListItem(
         title = mediaMetadata.title,
         subtitle = if (mediaMetadata.suggestedBy != null) {
@@ -1240,6 +1250,7 @@ fun YouTubeListItem(
     drawHighlight: Boolean = true,
     backgroundColor: Color = Color.Unspecified,
 ) {
+    if (item is SongItem && item.id in rememberUnplayableSongIds()) return
     val swipeEnabled by rememberPreference(SwipeToSongKey, defaultValue = false)
 
     val content: @Composable () -> Unit = {
@@ -1315,7 +1326,7 @@ fun YouTubeGridItem(
     isActive: Boolean = false,
     isPlaying: Boolean = false,
     fillMaxWidth: Boolean = false,
-) = GridItem(
+) = if (item is SongItem && item.id in rememberUnplayableSongIds()) Unit else GridItem(
     title = {
         Text(
             text = item.title,
