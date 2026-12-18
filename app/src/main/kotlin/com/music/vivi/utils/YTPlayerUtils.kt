@@ -31,6 +31,7 @@ import com.music.vivi.constants.SaavnAudioQuality
 import com.music.vivi.constants.SaavnAudioQualityKey
 import com.music.vivi.utils.cipher.CipherDeobfuscator
 import com.music.vivi.utils.sabr.EjsNTransformSolver
+import com.music.vivi.playback.PlaybackAvailability
 import com.music.vivi.utils.PlaybackLogLevel
 import com.music.vivi.utils.PlaybackLogManager
 import com.music.innertube.models.IpVersion
@@ -118,6 +119,20 @@ object YTPlayerUtils {
         TVHTML5_SIMPLY_EMBEDDED_PLAYER,
         ANDROID_CREATOR,
         WEB_CREATOR
+    )
+
+    /** Clients whose direct URLs may be cut off after roughly a minute without a PO token. */
+    private val PO_TOKEN_GATED_CLIENTS = setOf(
+        "IOS",
+        "ANDROID",
+        "ANDROID_NO_SDK",
+        "MWEB",
+        "WEB",
+        "WEB_REMIX",
+        "WEB_CREATOR",
+        "TVHTML5",
+        "TVHTML5_SIMPLY",
+        "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
     )
 
     /**
@@ -354,7 +369,79 @@ object YTPlayerUtils {
             connectivityManager = connectivityManager,
             contentHints = mappedHints,
             allowBoundedRange = false
+        ).let { rawAudioResult ->
+            val audioResult = rejectTruncatedStream(videoId, rawAudioResult)
+            if (audioResult.isSuccess || !shouldTryVideoFallback(audioResult.exceptionOrNull())) {
+                audioResult
+            } else {
+                val fallback = FallbackStreamResolver.resolve(videoId, audioQuality)
+                if (fallback == null) {
+                    audioResult
+                } else {
+                    PlaybackLogManager.log(
+                        PlaybackLogLevel.INFO,
+                        "Fallback stream",
+                        "Playing $videoId via ${fallback.client.clientName}"
+                    )
+                    PlaybackAvailability.markPlayable(videoId)
+                    Result.success(
+                        InnerTubeXPlayer.PlaybackData(
+                            audioConfig = fallback.audioConfig,
+                            videoDetails = fallback.videoDetails,
+                            playbackTracking = fallback.playbackTracking,
+                            format = fallback.format,
+                            streamUrl = fallback.url,
+                            streamExpiresInSeconds = 3600,
+                            streamClient = if (fallback.isVideo) {
+                                "video:${fallback.client.clientName}"
+                            } else {
+                                "fallback:${fallback.client.clientName}"
+                            },
+                            streamHeaders = mapOf(
+                                "User-Agent" to fallback.client.userAgent,
+                                "Referer" to YouTubeClient.REFERER_YOUTUBE,
+                                "Origin" to YouTubeClient.ORIGIN_YOUTUBE,
+                            ),
+                            requireBoundedRange = fallback.format.itag != 0,
+                            rangeChunkSizeBytes = 1024L * 1024L,
+                            useRangeChunks = fallback.format.itag != 0,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun rejectTruncatedStream(
+        videoId: String,
+        result: Result<InnerTubeXPlayer.PlaybackData>,
+    ): Result<InnerTubeXPlayer.PlaybackData> {
+        val data = result.getOrNull() ?: return result
+        if (data.streamClient !in PO_TOKEN_GATED_CLIENTS) return result
+        val userAgent = data.streamHeaders["User-Agent"].orEmpty()
+        if (FallbackStreamResolver.isFullyAccessible(data.streamUrl, data.format.contentLength, userAgent)) {
+            return result
+        }
+        Timber.tag(TAG).w(
+            "Direct stream for $videoId (${data.streamClient}) is truncated; trying another source"
         )
+        return Result.failure(IllegalStateException("no playable stream: direct URL is truncated"))
+    }
+
+    private fun shouldTryVideoFallback(error: Throwable?): Boolean {
+        var cause = error
+        while (cause != null) {
+            if (cause.javaClass.name.contains("StreamResolveException")) return true
+            val message = cause.message.orEmpty()
+            if (message.contains("no playable stream", ignoreCase = true) ||
+                message.contains("UNPLAYABLE", ignoreCase = true) ||
+                message.contains("playability status", ignoreCase = true)
+            ) {
+                return true
+            }
+            cause = cause.cause
+        }
+        return false
     }
 
     /**
