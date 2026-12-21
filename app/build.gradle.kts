@@ -28,7 +28,7 @@ android {
         versionCode = 82
         val betaVersionName = project.findProperty("betaVersionName") as String?
         versionName = betaVersionName ?: "7.0.2"
-        versionNameSuffix = "-x7"
+        versionNameSuffix = "-x7.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
