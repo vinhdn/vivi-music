@@ -24,8 +24,11 @@ object ExternalSearch {
     @Volatile
     var uiStarted = false
 
-    /** Gives [intent] to the running UI; false when there is none, the caller then has to open the activity. */
-    fun deliver(intent: Intent): Boolean = uiStarted && _requests.tryEmit(intent)
+    /**
+     * Gives [intent] to the running UI; false when there is none, or when it is still starting and would miss the request:
+     * the caller then has to open the activity.
+     */
+    fun deliver(intent: Intent): Boolean = uiStarted && _requests.subscriptionCount.value > 0 && _requests.tryEmit(intent)
 }
 
 /**

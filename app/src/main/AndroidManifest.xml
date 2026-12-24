@@ -35,6 +35,9 @@
         <intent>
             <action android:name="android.media.action.DISPLAY_AUDIO_EFFECT_CONTROL_PANEL" />
         </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
     <application
         android:name=".App"
@@ -87,11 +90,13 @@
             <!--
                 Voice assistants and other apps (e.g. the X7 car launcher): open the search screen for the extra "query"
                 (SearchManager.QUERY); PLAY_FROM_SEARCH and the standard MEDIA_PLAY_FROM_SEARCH also play the first song found.
+                VOICE_SEARCH listens for the query itself; extra "play" (boolean, default true) = play the first song found.
                 The YouTube filters below carry MEDIA_PLAY_FROM_SEARCH only with a data URI, which a voice intent never has.
             -->
             <intent-filter>
                 <action android:name="com.music.vivi.action.PLAY_FROM_SEARCH" />
                 <action android:name="com.music.vivi.action.SEARCH_QUERY" />
+                <action android:name="com.music.vivi.action.VOICE_SEARCH" />
                 <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
 
                 <category android:name="android.intent.category.DEFAULT" />
@@ -279,6 +284,7 @@
             <intent-filter>
                 <action android:name="com.music.vivi.action.PLAY_FROM_SEARCH" />
                 <action android:name="com.music.vivi.action.SEARCH_QUERY" />
+                <action android:name="com.music.vivi.action.VOICE_SEARCH" />
             </intent-filter>
         </receiver>
 

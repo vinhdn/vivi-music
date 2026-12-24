@@ -85,6 +85,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -210,6 +211,7 @@ import com.music.vivi.ui.component.LocalBottomSheetPageState
 import com.music.vivi.ui.component.LocalMenuState
 import com.music.vivi.ui.component.rememberBottomSheetState
 import com.music.vivi.ui.component.shimmer.ShimmerTheme
+import com.music.vivi.ui.component.VoiceSearchSheet
 import com.music.vivi.ui.menu.YouTubeSongMenu
 import com.music.vivi.ui.player.BottomSheetPlayer
 import com.music.vivi.ui.screens.Screens
@@ -276,6 +278,12 @@ class MainActivity : ComponentActivity() {
         /** Public: open search for extra `query` only. */
         const val ACTION_SEARCH_QUERY = "com.music.vivi.action.SEARCH_QUERY"
 
+        /** Public: listen for a spoken query, then search for it (and play the first song, see [EXTRA_PLAY]). */
+        const val ACTION_VOICE_SEARCH = "com.music.vivi.action.VOICE_SEARCH"
+
+        /** Public: with [ACTION_VOICE_SEARCH], false only shows the results; default true. */
+        const val EXTRA_PLAY = "play"
+
         /** Public: what to look for, `song` (default), `album` or `artist`. */
         const val EXTRA_TYPE = "type"
         private const val PLAYER_WAIT_MS = 10_000L
@@ -299,6 +307,11 @@ class MainActivity : ComponentActivity() {
     private var pendingIntent: Intent? = null
 
     private var playerConnection by mutableStateOf<PlayerConnection?>(null)
+
+    /** One [ACTION_VOICE_SEARCH] request; compared by identity, so asking again starts listening again. */
+    private class VoiceSearchRequest(val play: Boolean)
+
+    private var voiceSearchRequest by mutableStateOf<VoiceSearchRequest?>(null)
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -337,7 +350,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         // Request notification permission on Android 13+ only if setup wizard is already completed
-        val isSetupDone = dataStore.get(SetupWizardCompletedKey, false)
+        val isSetupDone = dataStore.get(SetupWizardCompletedKey, true)
         if (isSetupDone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1000)
@@ -543,8 +556,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val darkTheme by rememberEnumPreference(DarkModeKey, defaultValue = DarkMode.AUTO)
-        val initialSetupCompleted = remember { dataStore.get(SetupWizardCompletedKey, false) }
+        val darkTheme by rememberEnumPreference(DarkModeKey, defaultValue = DarkMode.ON)
+        val initialSetupCompleted = remember { dataStore.get(SetupWizardCompletedKey, true) }
         val (isSetupCompleted, onSetupCompletedChange) = rememberPreference(SetupWizardCompletedKey, defaultValue = initialSetupCompleted)
 
         val (lastSeenStarPromptVersion, setLastSeenStarPromptVersion) = rememberPreference(LastSeenStarPromptVersionKey, "")
@@ -785,13 +798,6 @@ class MainActivity : ComponentActivity() {
                 val (useAppleMiniPlayer) = rememberPreference(UseAppleMiniPlayerKey, defaultValue = false)
                 val defaultOpenTab = remember {
                     dataStore[DefaultOpenTabKey].toEnum(defaultValue = NavigationTab.HOME)
-                }
-                val tabOpenedFromShortcut = remember {
-                    when (intent?.action) {
-                        ACTION_SEARCH -> NavigationTab.LIBRARY
-                        ACTION_LIBRARY -> NavigationTab.SEARCH
-                        else -> null
-                    }
                 }
 
                 val topLevelScreens = remember {
@@ -1462,7 +1468,7 @@ class MainActivity : ComponentActivity() {
                                 // NavHost with animations (Material 3 Expressive style)
                                 NavHost(
                                     navController = navController,
-                                    startDestination = when (tabOpenedFromShortcut ?: defaultOpenTab) {
+                                    startDestination = when (defaultOpenTab) {
                                         NavigationTab.HOME -> Screens.Home
                                         NavigationTab.LIBRARY -> Screens.Library
                                         else -> Screens.Home
@@ -1549,6 +1555,22 @@ class MainActivity : ComponentActivity() {
 
 
 
+                    voiceSearchRequest?.let { request ->
+                        key(request) {
+                            VoiceSearchSheet(
+                                onResult = { spoken ->
+                                    voiceSearchRequest = null
+                                    handleExternalSearch(
+                                        Intent(if (request.play) ACTION_PLAY_FROM_SEARCH else ACTION_SEARCH_QUERY)
+                                            .putExtra(SearchManager.QUERY, spoken),
+                                        navController,
+                                    )
+                                },
+                                onDismiss = { voiceSearchRequest = null },
+                            )
+                        }
+                    }
+
                     sharedSong?.let { song ->
                         playerConnection?.let {
                             Dialog(
@@ -1601,6 +1623,7 @@ class MainActivity : ComponentActivity() {
      *  - song: the first song, followed by its radio;
      *  - album: the album page opens and the album plays from its first track;
      *  - artist: the artist page opens and the artist's songs play (play, else shuffle, else radio endpoint).
+     * [ACTION_VOICE_SEARCH] has no query yet: it opens [VoiceSearchSheet], which comes back here with what was said.
      * Returns false for any other intent.
      *
      * The intent is marked as handled (action cleared): a new intent reaches [handleDeepLinkIntent] twice, from
@@ -1608,6 +1631,14 @@ class MainActivity : ComponentActivity() {
      */
     private fun handleExternalSearch(intent: Intent, navController: NavHostController): Boolean {
         val action = intent.action
+        if (action == ACTION_VOICE_SEARCH) {
+            intent.action = null
+            // Reopened from recents after the process died: the old intent comes back, but nobody asked to listen.
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+                voiceSearchRequest = VoiceSearchRequest(play = intent.getBooleanExtra(EXTRA_PLAY, true))
+            }
+            return true
+        }
         val play = action == ACTION_PLAY_FROM_SEARCH || action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
         if (!play && action != ACTION_SEARCH_QUERY) return false
         val type = externalSearchType(intent)
@@ -1714,6 +1745,16 @@ class MainActivity : ComponentActivity() {
 
     private fun handleDeepLinkIntent(intent: Intent, navController: NavHostController) {
         if (handleExternalSearch(intent, navController)) return
+        val shortcutRoute = when (intent.action) {
+            ACTION_SEARCH -> Screens.Search.route
+            ACTION_LIBRARY -> Screens.Library.route
+            else -> null
+        }
+        if (shortcutRoute != null) {
+            intent.action = null
+            navController.navigate(shortcutRoute) { launchSingleTop = true }
+            return
+        }
         val uri = intent.data ?: intent.extras?.getString(Intent.EXTRA_TEXT)?.toUri() ?: return
         intent.data = null
         intent.removeExtra(Intent.EXTRA_TEXT)
