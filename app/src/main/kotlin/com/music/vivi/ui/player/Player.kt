@@ -313,6 +313,7 @@ import com.music.vivi.Motionartwork.tidal.TidalMotionartworkProvider
 import com.music.vivi.Motionartwork.vivimusic.ViviMusicMotionartworkProvider
 import com.music.vivi.constants.MotionartworkSource
 import com.music.vivi.constants.MotionartworkSourceKey
+import com.music.vivi.constants.CanvasThumbnailAnimationDefault
 import com.music.vivi.constants.CanvasThumbnailAnimationKey
 import com.music.vivi.constants.SpotifyCanvasEnabledKey
 import com.music.spotify.Spotify
@@ -383,7 +384,7 @@ fun BottomSheetPlayer(
         if (darkTheme == DarkMode.AUTO) isSystemInDarkTheme else darkTheme == DarkMode.ON
     }
 
-    val enableCanvas by rememberPreference(CanvasThumbnailAnimationKey, true)
+    val enableCanvas by rememberPreference(CanvasThumbnailAnimationKey, CanvasThumbnailAnimationDefault)
     val (motionartworkSource) = rememberEnumPreference(MotionartworkSourceKey, defaultValue = MotionartworkSource.AUTO)
     val canvasLoadOnlyWifi by rememberPreference(CanvasLoadOnlyWifiKey, defaultValue = false)
     val spotifyCanvasEnabled by rememberPreference(SpotifyCanvasEnabledKey, false)

@@ -128,6 +128,7 @@ import com.music.vivi.constants.DataSaverKey
 import com.music.vivi.constants.DataSaverBackupCanvasKey
 import com.music.vivi.constants.DataSaverBackupArtistBgVideoKey
 import com.music.vivi.constants.DataSaverBackupAlbumCanvasKey
+import com.music.vivi.constants.CanvasThumbnailAnimationDefault
 import com.music.vivi.constants.CanvasThumbnailAnimationKey
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -148,7 +149,7 @@ fun ContentSettings(
         scope.launch {
             context.dataStore.edit { prefs ->
                 if (enable) {
-                    prefs[DataSaverBackupCanvasKey]        = prefs[CanvasThumbnailAnimationKey] ?: true
+                    prefs[DataSaverBackupCanvasKey]        = prefs[CanvasThumbnailAnimationKey] ?: CanvasThumbnailAnimationDefault
                     prefs[DataSaverBackupArtistBgVideoKey] = prefs[ShowArtistBackgroundVideoKey] ?: true
                     prefs[DataSaverBackupAlbumCanvasKey]   = prefs[AlbumCanvasEnabledKey] ?: false
                     
@@ -157,7 +158,7 @@ fun ContentSettings(
                     prefs[AlbumCanvasEnabledKey]        = false
                     prefs[DataSaverKey]                 = true
                 } else {
-                    prefs[CanvasThumbnailAnimationKey]  = prefs[DataSaverBackupCanvasKey] ?: true
+                    prefs[CanvasThumbnailAnimationKey]  = prefs[DataSaverBackupCanvasKey] ?: CanvasThumbnailAnimationDefault
                     prefs[ShowArtistBackgroundVideoKey] = prefs[DataSaverBackupArtistBgVideoKey] ?: true
                     prefs[AlbumCanvasEnabledKey]        = prefs[DataSaverBackupAlbumCanvasKey] ?: false
                     prefs[DataSaverKey]                 = false

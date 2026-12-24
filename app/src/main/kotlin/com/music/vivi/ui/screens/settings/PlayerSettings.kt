@@ -50,6 +50,7 @@ import com.music.vivi.constants.SaavnAudioQualityKey
 import com.music.vivi.constants.AutoDownloadOnLikeKey
 import com.music.vivi.constants.CrossfadeCurve
 import com.music.vivi.constants.CrossfadeCurveKey
+import com.music.vivi.constants.CanvasThumbnailAnimationDefault
 import com.music.vivi.constants.CanvasThumbnailAnimationKey
 import com.music.vivi.constants.SpotifyCanvasEnabledKey
 import com.music.vivi.constants.UseNewPlayerDesignKey
@@ -228,7 +229,7 @@ fun PlayerSettings(
     )
     val (canvasThumbnailAnimation, onCanvasThumbnailAnimationChange) = rememberPreference(
         CanvasThumbnailAnimationKey,
-        defaultValue = true
+        defaultValue = CanvasThumbnailAnimationDefault
     )
     val (canvasSource) = rememberEnumPreference(
         MotionartworkSourceKey,

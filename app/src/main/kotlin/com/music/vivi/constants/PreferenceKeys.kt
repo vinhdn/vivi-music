@@ -600,6 +600,10 @@ val SearchSourceKey = stringPreferencesKey("searchSource")
 val SwipeThumbnailKey = booleanPreferencesKey("swipeThumbnail")
 val RotatingThumbnailKey = booleanPreferencesKey("rotatingThumbnail")
 val CanvasThumbnailAnimationKey = booleanPreferencesKey("canvasThumbnailAnimation")
+
+/** Lite builds show still covers: the looping artwork is a second video decoded next to the music. */
+val CanvasThumbnailAnimationDefault: Boolean
+    get() = !com.music.vivi.BuildConfig.LITE_MODE
 val MotionartworkSourceKey = stringPreferencesKey("canvasSource")
 val CanvasLoadOnlyWifiKey = booleanPreferencesKey("canvasLoadOnlyWifi")
 val SpotifyCanvasEnabledKey = booleanPreferencesKey("spotifyCanvasEnabled")

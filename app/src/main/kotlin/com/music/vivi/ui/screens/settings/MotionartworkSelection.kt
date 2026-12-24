@@ -40,6 +40,7 @@ import com.music.vivi.R
 import com.music.vivi.constants.CanvasLoadOnlyWifiKey
 import com.music.vivi.constants.MotionartworkSource
 import com.music.vivi.constants.MotionartworkSourceKey
+import com.music.vivi.constants.CanvasThumbnailAnimationDefault
 import com.music.vivi.constants.CanvasThumbnailAnimationKey
 import com.music.vivi.ui.component.IconButton
 import com.music.vivi.ui.component.ExpressiveSettingGroup
@@ -57,7 +58,7 @@ fun MotionartworkSelection(
 ) {
     val (canvasThumbnailAnimation, onCanvasThumbnailAnimationChange) = rememberPreference(
         CanvasThumbnailAnimationKey,
-        defaultValue = true
+        defaultValue = CanvasThumbnailAnimationDefault
     )
     val (canvasLoadOnlyWifi, onCanvasLoadOnlyWifiChange) = rememberPreference(
         CanvasLoadOnlyWifiKey,
