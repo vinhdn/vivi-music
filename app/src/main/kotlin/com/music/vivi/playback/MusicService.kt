@@ -3436,10 +3436,11 @@ class MusicService :
                 )
                 if (mediaId != null) {
                     markSongAsFailed(mediaId)
-                    scope.launch { PlaybackAvailability.markUnplayable(mediaId) }
+                    if (!YTPlayerUtils.isBotCheck(error)) scope.launch { PlaybackAvailability.markUnplayable(mediaId) }
                 }
                 notifyUnavailable()
-                handleFinalFailure()
+                // The song leaves the queue, so carry on with the next one whatever the auto-skip setting says.
+                skipOnError()
                 if (mediaId != null) {
                     removeMediaItemById(mediaId)
                 }

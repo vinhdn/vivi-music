@@ -321,14 +321,26 @@ object YTPlayerUtils {
             BotDetectionMitigator.rotateGuestSession()
         }
 
+        context?.let { VideoSubstitute.remembered(it, videoId) }?.let { substituteId ->
+            resolveSubstitute(videoId, substituteId, audioQuality, connectivityManager)
+                .onSuccess { return Result.success(it) }
+        }
+
         val firstAttempt = resolvePlaybackData(videoId, playlistId, audioQuality, connectivityManager, contentHints)
-        
+
+        if (context != null && isRefusedSong(firstAttempt)) {
+            return playSubstitute(context, videoId, audioQuality, connectivityManager) ?: firstAttempt
+        }
+
         if (firstAttempt.isFailure && YouTube.cookie == null) {
             Timber.tag(TAG).w("Playback failed for guest. Rotating session and retrying...")
             PlaybackLogManager.log(PlaybackLogLevel.BOT, "Playback failed for guest", "Triggering bot detection mitigation (rotating guest session)")
             BotDetectionMitigator.rotateGuestSession()
             val retryResult = resolvePlaybackData(videoId, playlistId, audioQuality, connectivityManager, contentHints)
             retryResult.onSuccess { BotDetectionMitigator.notifyPlaybackSuccess() }
+            if (context != null && isRefusedSong(retryResult)) {
+                playSubstitute(context, videoId, audioQuality, connectivityManager)?.let { return it }
+            }
             if (retryResult.isFailure) {
                 val err = retryResult.exceptionOrNull()
                 Timber.tag(TAG).e(err, "Stream resolution exhausted for $videoId after session rotation")
@@ -344,6 +356,54 @@ object YTPlayerUtils {
         firstAttempt.onSuccess { BotDetectionMitigator.notifyPlaybackSuccess() }
         return firstAttempt
     }
+
+    /** YouTube wants a sign-in from this network: every id is refused for now, which says nothing about the song. */
+    fun isBotCheck(error: Throwable?): Boolean =
+        generateSequence(error) { it.cause }.any { it.message.orEmpty().contains("not a bot", ignoreCase = true) }
+
+    private fun isRefusedSong(result: Result<*>): Boolean {
+        val error = result.exceptionOrNull() ?: return false
+        return shouldTryVideoFallback(error) && !isBotCheck(error)
+    }
+
+    private suspend fun playSubstitute(
+        context: android.content.Context,
+        videoId: String,
+        audioQuality: AudioQuality,
+        connectivityManager: ConnectivityManager,
+    ): Result<InnerTubeXPlayer.PlaybackData>? {
+        for (substituteId in VideoSubstitute.candidates(videoId)) {
+            val result = resolveSubstitute(videoId, substituteId, audioQuality, connectivityManager)
+            if (result.isSuccess) {
+                VideoSubstitute.remember(context, videoId, substituteId)
+                PlaybackAvailability.markPlayable(videoId)
+                return result
+            }
+            // More requests would only prolong the block.
+            if (isBotCheck(result.exceptionOrNull())) return result
+        }
+        return null
+    }
+
+    /** The stream of the video [substituteId], played in place of [videoId]. */
+    private suspend fun resolveSubstitute(
+        videoId: String,
+        substituteId: String,
+        audioQuality: AudioQuality,
+        connectivityManager: ConnectivityManager,
+    ): Result<InnerTubeXPlayer.PlaybackData> =
+        rejectTruncatedStream(
+            substituteId,
+            InnerTubeXPlayer.playerResponseForPlayback(
+                videoId = substituteId,
+                audioQuality = audioQuality,
+                connectivityManager = connectivityManager,
+                allowBoundedRange = false,
+            ),
+        ).onSuccess {
+            Timber.tag(TAG).i("Playing video $substituteId in place of $videoId")
+            PlaybackLogManager.log(PlaybackLogLevel.INFO, "Substitute video", "Playing $substituteId in place of $videoId")
+        }
 
     private suspend fun resolvePlaybackData(
         videoId: String,
