@@ -37,6 +37,7 @@ import com.music.vivi.extensions.toInetSocketAddress
 import com.music.vivi.playback.PlaybackAvailability
 import com.music.vivi.utils.CrashHandler
 import com.music.vivi.utils.InnerTubeXPlayer
+import com.music.vivi.utils.cachedPreferences
 import com.music.vivi.utils.cipher.CipherDeobfuscator
 import com.music.vivi.utils.dataStore
 import com.music.vivi.utils.normalizeDataSyncId
@@ -82,6 +83,8 @@ Configuration.Provider {
             Timber.plant(Timber.DebugTree())
             return
         }
+
+        applicationScope.launch(Dispatchers.IO) { dataStore.data.collect { cachedPreferences = it } }
 
         PlaybackAvailability.init(this, applicationScope)
 

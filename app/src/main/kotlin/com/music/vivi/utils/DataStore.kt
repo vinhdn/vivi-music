@@ -33,8 +33,13 @@ val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "se
 @PublishedApi
 internal var cachedPreferences: Preferences? = null
 
-operator fun <T> DataStore<Preferences>.get(key: Preferences.Key<T>): T? =
-    cachedPreferences?.get(key) ?: runBlocking(Dispatchers.IO) {
+/**
+ * Reads from the in-memory snapshot, which [com.music.vivi.App] keeps up to date. Only blocks before the first load: an
+ * unset key is answered from the snapshot too, instead of blocking the calling (often main) thread on every read.
+ */
+operator fun <T> DataStore<Preferences>.get(key: Preferences.Key<T>): T? {
+    cachedPreferences?.let { return it[key] }
+    return runBlocking(Dispatchers.IO) {
         try {
             kotlinx.coroutines.withTimeoutOrNull(1500) {
                 data.first().also { cachedPreferences = it }[key]
@@ -43,20 +48,12 @@ operator fun <T> DataStore<Preferences>.get(key: Preferences.Key<T>): T? =
             null
         }
     }
+}
 
 fun <T> DataStore<Preferences>.get(
     key: Preferences.Key<T>,
     defaultValue: T,
-): T =
-    cachedPreferences?.get(key) ?: runBlocking(Dispatchers.IO) {
-        try {
-            kotlinx.coroutines.withTimeoutOrNull(1500) {
-                data.first().also { cachedPreferences = it }[key]
-            } ?: defaultValue
-        } catch (e: Exception) {
-            defaultValue
-        }
-    }
+): T = this[key] ?: defaultValue
 
 suspend fun <T> DataStore<Preferences>.getAsync(key: Preferences.Key<T>): T? =
     cachedPreferences?.get(key) ?: data.first().also { cachedPreferences = it }[key]
