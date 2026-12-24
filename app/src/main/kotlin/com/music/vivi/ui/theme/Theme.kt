@@ -12,9 +12,12 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.SaverScope
@@ -28,9 +31,9 @@ import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.rememberDynamicColorScheme
 import com.materialkolor.score.Score
 
-import androidx.compose.runtime.getValue
 import com.music.vivi.constants.SelectedFontKey
 import com.music.vivi.constants.AppFont
+import com.music.vivi.BuildConfig
 import com.music.vivi.utils.rememberPreference
 
 val DefaultThemeColor = Color(0xFFED5564)
@@ -58,6 +61,9 @@ fun vivimusicTheme(
     val baseColorScheme = if (useSystemDynamicColor) {
         // Use standard Material 3 dynamic color functions for system wallpaper colors
         if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else if (BuildConfig.LITE_MODE) {
+        // HctSolver generation blocks the main thread for seconds on weak head units.
+        if (darkTheme) darkColorScheme(primary = themeColor) else lightColorScheme(primary = themeColor)
     } else {
         // Use materialKolor only when a specific seed color is provided
         rememberDynamicColorScheme(
