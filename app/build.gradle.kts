@@ -25,10 +25,10 @@ android {
         applicationId = "com.vivi.vivimusic"
         minSdk = 26
         targetSdk = 37
-        versionCode = 82
+        versionCode = 83
         val betaVersionName = project.findProperty("betaVersionName") as String?
         versionName = betaVersionName ?: "7.0.2"
-        versionNameSuffix = "-x7.1"
+        versionNameSuffix = "-x7.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
