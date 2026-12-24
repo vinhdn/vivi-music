@@ -55,6 +55,7 @@ import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import com.music.vivi.constants.LastSeenStarPromptVersionKey
@@ -201,6 +202,7 @@ import com.music.vivi.models.toMediaMetadata
 import com.music.vivi.playback.DownloadUtil
 import com.music.vivi.playback.MusicService
 import com.music.vivi.playback.MusicService.MusicBinder
+import com.music.vivi.playback.PlaybackAvailability
 import com.music.vivi.playback.PlayerConnection
 import com.music.vivi.playback.queues.YouTubeQueue
 import com.music.vivi.ui.component.AppNavigationBar
@@ -1539,6 +1541,23 @@ class MainActivity : ComponentActivity() {
                                         homeViewModel = homeViewModel
                                     )
                                 }
+
+                                if (currentRoute == Screens.Home.route || currentRoute == Screens.Library.route) {
+                                    FloatingActionButton(
+                                        onClick = { voiceSearchRequest = VoiceSearchRequest(play = true) },
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .windowInsetsPadding(
+                                                playerAwareWindowInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                                            )
+                                            .padding(16.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.mic),
+                                            contentDescription = stringResource(R.string.voice_search),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1712,6 +1731,8 @@ class MainActivity : ComponentActivity() {
             ?.filterIsInstance<SongItem>()
             ?.filterExplicit(dataStore.get(HideExplicitKey, false))
             ?.filterVideoSongs(dataStore.get(HideVideoSongsKey, false))
+            // A version that already failed: the next one may play.
+            ?.let { songs -> songs.filterNot { PlaybackAvailability.isUnplayable(it.id) }.ifEmpty { songs } }
             ?.firstOrNull() ?: return null
         val metadata = song.toMediaMetadata()
         database.query { insert(metadata) }
