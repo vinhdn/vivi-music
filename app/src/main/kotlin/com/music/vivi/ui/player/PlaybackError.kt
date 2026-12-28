@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.PlaybackException
 import com.music.vivi.R
+import com.music.vivi.utils.YTPlayerUtils
 
 @Composable
 fun PlaybackError(
@@ -55,6 +56,7 @@ fun PlaybackError(
             error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
     
     val errorMessage = when {
+        YTPlayerUtils.isBotCheck(error) -> stringResource(R.string.error_youtube_blocks_network)
         streamUnavailable -> stringResource(R.string.error_song_unavailable)
         isAgeRestricted -> "This app does not support playing age-restricted songs. We are working on fixing this issue."
         else -> rawErrorMessage

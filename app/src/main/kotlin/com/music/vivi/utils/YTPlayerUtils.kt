@@ -121,6 +121,8 @@ object YTPlayerUtils {
         WEB_CREATOR
     )
 
+    private const val MAX_STREAM_CLIENTS = 5
+
     /** Clients whose direct URLs may be cut off after roughly a minute without a PO token. */
     private val PO_TOKEN_GATED_CLIENTS = setOf(
         "IOS",
@@ -328,19 +330,12 @@ object YTPlayerUtils {
 
         val firstAttempt = resolvePlaybackData(videoId, playlistId, audioQuality, connectivityManager, contentHints)
 
-        if (context != null && isRefusedSong(firstAttempt)) {
-            return playSubstitute(context, videoId, audioQuality, connectivityManager) ?: firstAttempt
-        }
-
         if (firstAttempt.isFailure && YouTube.cookie == null) {
             Timber.tag(TAG).w("Playback failed for guest. Rotating session and retrying...")
             PlaybackLogManager.log(PlaybackLogLevel.BOT, "Playback failed for guest", "Triggering bot detection mitigation (rotating guest session)")
             BotDetectionMitigator.rotateGuestSession()
             val retryResult = resolvePlaybackData(videoId, playlistId, audioQuality, connectivityManager, contentHints)
             retryResult.onSuccess { BotDetectionMitigator.notifyPlaybackSuccess() }
-            if (context != null && isRefusedSong(retryResult)) {
-                playSubstitute(context, videoId, audioQuality, connectivityManager)?.let { return it }
-            }
             if (retryResult.isFailure) {
                 val err = retryResult.exceptionOrNull()
                 Timber.tag(TAG).e(err, "Stream resolution exhausted for $videoId after session rotation")
@@ -350,16 +345,33 @@ object YTPlayerUtils {
                     "All clients failed for $videoId: ${err?.message ?: "unknown"}"
                 )
             }
-            return retryResult
+            return retryResult.orOtherSource(context, videoId, audioQuality, connectivityManager)
         }
-        
+
         firstAttempt.onSuccess { BotDetectionMitigator.notifyPlaybackSuccess() }
-        return firstAttempt
+        return firstAttempt.orOtherSource(context, videoId, audioQuality, connectivityManager)
     }
+
+    /** A video of the song, else the stream that was turned down for being cut off: a part is better than nothing. */
+    private suspend fun Result<InnerTubeXPlayer.PlaybackData>.orOtherSource(
+        context: android.content.Context?,
+        videoId: String,
+        audioQuality: AudioQuality,
+        connectivityManager: ConnectivityManager,
+    ): Result<InnerTubeXPlayer.PlaybackData> {
+        if (context == null || !isRefusedSong(this)) return this
+        val substitute = playSubstitute(context, videoId, audioQuality, connectivityManager)
+        if (substitute?.isSuccess == true) return substitute
+        (exceptionOrNull() as? TruncatedStreamException)?.let { return Result.success(it.data) }
+        return substitute ?: this
+    }
+
+    // The reason comes in the content language: "not a bot", "không phải là robot", "不是机器人".
+    private val botWord = Regex("bot\\b|机器人|機器人", RegexOption.IGNORE_CASE)
 
     /** YouTube wants a sign-in from this network: every id is refused for now, which says nothing about the song. */
     fun isBotCheck(error: Throwable?): Boolean =
-        generateSequence(error) { it.cause }.any { it.message.orEmpty().contains("not a bot", ignoreCase = true) }
+        generateSequence(error) { it.cause }.any { botWord.containsMatchIn(it.message.orEmpty()) }
 
     private fun isRefusedSong(result: Result<*>): Boolean {
         val error = result.exceptionOrNull() ?: return false
@@ -392,15 +404,14 @@ object YTPlayerUtils {
         audioQuality: AudioQuality,
         connectivityManager: ConnectivityManager,
     ): Result<InnerTubeXPlayer.PlaybackData> =
-        rejectTruncatedStream(
-            substituteId,
+        completeStream(substituteId) {
             InnerTubeXPlayer.playerResponseForPlayback(
                 videoId = substituteId,
                 audioQuality = audioQuality,
                 connectivityManager = connectivityManager,
                 allowBoundedRange = false,
-            ),
-        ).onSuccess {
+            )
+        }.onSuccess {
             Timber.tag(TAG).i("Playing video $substituteId in place of $videoId")
             PlaybackLogManager.log(PlaybackLogLevel.INFO, "Substitute video", "Playing $substituteId in place of $videoId")
         }
@@ -422,15 +433,16 @@ object YTPlayerUtils {
             isLive = contentHints.isLive,
             isUploaded = contentHints.isUploaded
         )
-        return InnerTubeXPlayer.playerResponseForPlayback(
-            videoId = videoId,
-            playlistId = playlistId,
-            audioQuality = audioQuality,
-            connectivityManager = connectivityManager,
-            contentHints = mappedHints,
-            allowBoundedRange = false
-        ).let { rawAudioResult ->
-            val audioResult = rejectTruncatedStream(videoId, rawAudioResult)
+        return completeStream(videoId) {
+            InnerTubeXPlayer.playerResponseForPlayback(
+                videoId = videoId,
+                playlistId = playlistId,
+                audioQuality = audioQuality,
+                connectivityManager = connectivityManager,
+                contentHints = mappedHints,
+                allowBoundedRange = false
+            )
+        }.let { audioResult ->
             if (audioResult.isSuccess || !shouldTryVideoFallback(audioResult.exceptionOrNull())) {
                 audioResult
             } else {
@@ -472,21 +484,38 @@ object YTPlayerUtils {
         }
     }
 
-    private fun rejectTruncatedStream(
+    /**
+     * The first stream from [extract] that can be read to its end. A client that hands out a cut-off URL is excluded and
+     * the next one is asked: when YouTube distrusts the network, only one of the later clients may still work.
+     */
+    private suspend fun completeStream(
         videoId: String,
-        result: Result<InnerTubeXPlayer.PlaybackData>,
+        extract: suspend () -> Result<InnerTubeXPlayer.PlaybackData>,
     ): Result<InnerTubeXPlayer.PlaybackData> {
-        val data = result.getOrNull() ?: return result
-        if (data.streamClient !in PO_TOKEN_GATED_CLIENTS) return result
-        val userAgent = data.streamHeaders["User-Agent"].orEmpty()
-        if (FallbackStreamResolver.isFullyAccessible(data.streamUrl, data.format.contentLength, userAgent)) {
-            return result
+        var truncated: Result<InnerTubeXPlayer.PlaybackData>? = null
+        repeat(MAX_STREAM_CLIENTS) {
+            val result = extract()
+            val data = result.getOrNull() ?: return truncated ?: result
+            // The usual clients are trusted without a probe, which would delay every song.
+            val trusted = truncated == null && data.streamClient !in PO_TOKEN_GATED_CLIENTS
+            if (trusted || FallbackStreamResolver.isFullyAccessible(
+                    data.streamUrl,
+                    data.format.contentLength,
+                    data.streamHeaders["User-Agent"].orEmpty(),
+                )
+            ) {
+                Timber.tag(TAG).i("Stream for $videoId from ${data.streamClient}")
+                return result
+            }
+            Timber.tag(TAG).w("Direct stream for $videoId (${data.streamClient}) is truncated; trying another client")
+            InnerTubeXPlayer.markStreamClientFailed(videoId, data.streamClient)
+            if (truncated == null) truncated = Result.failure(TruncatedStreamException(data))
         }
-        Timber.tag(TAG).w(
-            "Direct stream for $videoId (${data.streamClient}) is truncated; trying another source"
-        )
-        return Result.failure(IllegalStateException("no playable stream: direct URL is truncated"))
+        return truncated!!
     }
+
+    private class TruncatedStreamException(val data: InnerTubeXPlayer.PlaybackData) :
+        IllegalStateException("no playable stream: direct URL is truncated")
 
     private fun shouldTryVideoFallback(error: Throwable?): Boolean {
         var cause = error

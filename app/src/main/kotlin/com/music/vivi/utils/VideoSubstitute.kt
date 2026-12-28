@@ -23,8 +23,8 @@ object VideoSubstitute {
     private const val TAG = "VideoSubstitute"
     private const val PREFS = "video_substitutes"
 
-    /** Children's songs need several: their "made for kids" videos are refused to guests as well, in about 0.3 s each. */
-    private const val MAX_CANDIDATES = 10
+    /** Each one costs requests, and too many make YouTube block the network. */
+    private const val MAX_CANDIDATES = 3
     private const val MAX_DURATION_DIFF_SECONDS = 60
 
     private val diacritics = Regex("\\p{Mn}+")

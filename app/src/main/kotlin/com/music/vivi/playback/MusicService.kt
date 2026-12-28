@@ -3434,9 +3434,15 @@ class MusicService :
                     "Stream resolution failed for $mediaId — all clients exhausted. " +
                     "Stopping immediately (skipping retry loop)."
                 )
+                if (YTPlayerUtils.isBotCheck(error)) {
+                    // Nothing is wrong with the song: keep it, and do not run through the queue, which prolongs the block.
+                    Toast.makeText(this, getString(R.string.error_youtube_blocks_network), Toast.LENGTH_LONG).show()
+                    handleFinalFailure()
+                    return
+                }
                 if (mediaId != null) {
                     markSongAsFailed(mediaId)
-                    if (!YTPlayerUtils.isBotCheck(error)) scope.launch { PlaybackAvailability.markUnplayable(mediaId) }
+                    scope.launch { PlaybackAvailability.markUnplayable(mediaId) }
                 }
                 notifyUnavailable()
                 // The song leaves the queue, so carry on with the next one whatever the auto-skip setting says.

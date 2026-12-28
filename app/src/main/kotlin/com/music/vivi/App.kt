@@ -88,12 +88,12 @@ Configuration.Provider {
 
         PlaybackAvailability.init(this, applicationScope)
 
-        // Releases that can play more songs (v2: substitute videos) must re-test those that
+        // Releases that hide fewer songs (v3: not those refused by a bot check) must re-test the ones that
         // were hidden before.
         val availabilityMigration = getSharedPreferences("app_migrations", Context.MODE_PRIVATE)
-        if (!availabilityMigration.getBoolean("clear_unplayable_for_fallback_v2", false)) {
+        if (!availabilityMigration.getBoolean("clear_unplayable_for_fallback_v3", false)) {
             applicationScope.launch(Dispatchers.IO) { PlaybackAvailability.clear() }
-            availabilityMigration.edit().putBoolean("clear_unplayable_for_fallback_v2", true).apply()
+            availabilityMigration.edit().putBoolean("clear_unplayable_for_fallback_v3", true).apply()
         }
 
         // Install crash handler first
