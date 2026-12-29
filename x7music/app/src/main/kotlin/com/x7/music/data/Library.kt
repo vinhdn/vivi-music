@@ -2,11 +2,12 @@ package com.x7.music.data
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-/** Liked and recently played songs. Every call reads or writes the disk: use it off the main thread. */
-class Library private constructor(context: Context) : SQLiteOpenHelper(context, "library.db", null, 1) {
+/** Liked and recently played songs, and how each listen went. Every call reads or writes the disk: use it off the main thread. */
+class Library private constructor(context: Context) : SQLiteOpenHelper(context, "library.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -15,9 +16,15 @@ class Library private constructor(context: Context) : SQLiteOpenHelper(context, 
         )
         db.execSQL("CREATE INDEX song_liked ON song(liked_at)")
         db.execSQL("CREATE INDEX song_played ON song(played_at)")
+        addListens(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = addListens(db)
+
+    /** Both processes may come here one after the other: the second must find nothing left to do. */
+    private fun addListens(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS listen (song TEXT NOT NULL, at INTEGER NOT NULL, value REAL NOT NULL, kids INTEGER NOT NULL)")
+    }
 
     fun liked(): List<Song> = songs("liked_at", 1000)
     fun recent(limit: Int = 100): List<Song> = songs("played_at", limit)
@@ -28,12 +35,43 @@ class Library private constructor(context: Context) : SQLiteOpenHelper(context, 
     fun setLiked(song: Song, liked: Boolean) = stamp(song, "liked_at", if (liked) System.currentTimeMillis() else 0L)
     fun played(song: Song) = stamp(song, "played_at", System.currentTimeMillis())
 
+    /** See [Listen]. */
+    fun heard(song: Song, value: Float, kids: Boolean) {
+        val known = ContentValues().apply {
+            put("id", song.id)
+            put("title", song.title)
+            put("artist", song.artist)
+            put("thumbnail", song.thumbnail)
+            put("seconds", song.seconds)
+        }
+        writableDatabase.insertWithOnConflict("song", null, known, SQLiteDatabase.CONFLICT_IGNORE)
+        val row = ContentValues().apply {
+            put("song", song.id)
+            put("at", System.currentTimeMillis())
+            put("value", value)
+            put("kids", kids)
+        }
+        val id = writableDatabase.insertOrThrow("listen", null, row)
+        writableDatabase.delete("listen", "rowid <= ?", arrayOf("${id - MAX_LISTENS}"))
+    }
+
+    fun listens(): List<Listen> = readableDatabase.rawQuery(
+        "SELECT id, title, artist, thumbnail, seconds, at, value, kids FROM listen JOIN song ON id = song", null
+    ).use { c ->
+        List(c.count) {
+            c.moveToNext()
+            Listen(c.song(), c.getLong(5), c.getFloat(6), c.getInt(7) != 0)
+        }
+    }
+
+    private fun Cursor.song() = Song(getString(0), getString(1), getString(2), getString(3), if (isNull(4)) null else getInt(4))
+
     private fun songs(column: String, limit: Int): List<Song> = readableDatabase.rawQuery(
         "SELECT id, title, artist, thumbnail, seconds FROM song WHERE $column > 0 ORDER BY $column DESC LIMIT $limit", null
     ).use { c ->
         List(c.count) {
             c.moveToNext()
-            Song(c.getString(0), c.getString(1), c.getString(2), c.getString(3), if (c.isNull(4)) null else c.getInt(4))
+            c.song()
         }
     }
 
@@ -58,6 +96,7 @@ class Library private constructor(context: Context) : SQLiteOpenHelper(context, 
     }
 
     companion object {
+        private const val MAX_LISTENS = 3000
         @Volatile private var instance: Library? = null
 
         /** The window and the player each have one, in their own process; SQLite's file locks keep them apart. */

@@ -28,6 +28,7 @@
     <string name="search_hint_page">Gõ tên bài hát, hoặc bấm nút mic để nói</string>
     <string name="songs">Bài hát</string>
     <string name="more_songs">Các bài hát khác</string>
+    <string name="for_you">Dành cho bạn</string>
     <string name="liked">Yêu thích</string>
     <string name="recent">Nghe gần đây</string>
     <string name="library_empty">Bài bạn thích và bài đã nghe sẽ hiện ở đây</string>

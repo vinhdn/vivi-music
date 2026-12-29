@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Parcelable
+import android.os.SystemClock
 import android.speech.SpeechRecognizer
 import android.text.Editable
 import android.text.InputType
@@ -46,8 +47,10 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.x7.music.data.Card
 import com.x7.music.data.Catalog
 import com.x7.music.data.Library
+import com.x7.music.data.Recommender
 import com.x7.music.data.Shelf
 import com.x7.music.data.Song
+import com.x7.music.data.toCard
 import com.x7.music.data.toMediaItem
 import com.x7.music.data.toSong
 import com.x7.music.player.PlayerService
@@ -70,6 +73,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -148,7 +152,7 @@ class MainActivity : Activity(), RowActions, PlayerActions {
         super.onStart()
         visible = true
         showPlayer()
-        if (current === library) refresh(library)
+        if (current === library || current === home && homeIsOld()) refresh(current)
     }
 
     override fun onStop() {
@@ -316,7 +320,7 @@ class MainActivity : Activity(), RowActions, PlayerActions {
         val again = tab === page
         tab = page
         if (again) page.scroll = null
-        if (page.rows.isEmpty() || page === library) refresh(page)
+        if (page.rows.isEmpty() || page === library || page === home && homeIsOld()) refresh(page)
         render(page)
         if (page === search && (searchField.text.isEmpty() || searchField.hasFocus())) focusSearch() else hideKeyboard()
     }
@@ -374,13 +378,28 @@ class MainActivity : Activity(), RowActions, PlayerActions {
 
     private suspend fun loadHome(page: Page) {
         if (page.rows.isEmpty()) {
-            page.show(Catalog.cachedHome(this)?.let(::shelves) ?: hint(R.string.loading))
+            val cached = Catalog.cachedHome(this)
+            page.show(if (cached == null) hint(R.string.loading) else mix(Recommender.cachedMix(this)) + shelves(cached))
         }
-        val fresh = shelves(Catalog.home(this))
+        val fresh = coroutineScope {
+            val mix = async { Recommender.mix(this@MainActivity) }
+            val shelves = shelves(Catalog.home(this@MainActivity))
+            mix(mix.await()) + shelves
+        }
+        homeAge = if (fresh.any { it is Row.Strip && it.onSong != null }) HOME_LIFE else HOME_LIFE_WITHOUT_MIX
+        homeLoaded = SystemClock.elapsedRealtime()
         // Not under the driver's finger: a page that was scrolled keeps what it shows until it is opened again.
         val touched = current === page && list.canScrollVertically(-1)
         if (!touched || page.rows.none { it is Row.Strip }) page.show(fresh)
     }
+
+    private var homeLoaded = 0L
+    private var homeAge = 0L
+    private fun homeIsOld() = homeLoaded > 0 && SystemClock.elapsedRealtime() - homeLoaded > homeAge
+
+    private fun mix(songs: List<Song>): List<Row> =
+        if (songs.isEmpty()) emptyList()
+        else listOf(Row.Title(getString(R.string.for_you)), Row.Strip(songs.map { it.toCard() }) { play(songs, it) })
 
     private suspend fun loadLibrary(page: Page) {
         val (likes, recent) = withContext(Dispatchers.IO) {
@@ -706,6 +725,8 @@ class MainActivity : Activity(), RowActions, PlayerActions {
 
         private const val MIC_ROOM = 104
         private const val TOP_SONGS = 6
+        private const val HOME_LIFE = 6 * 60 * 60 * 1000L
+        private const val HOME_LIFE_WITHOUT_MIX = 20 * 60 * 1000L
 
         /** The window when there is one, for [CommandReceiver]. */
         @SuppressLint("StaticFieldLeak")

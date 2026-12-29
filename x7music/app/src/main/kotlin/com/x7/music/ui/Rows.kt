@@ -19,7 +19,8 @@ import com.x7.music.data.Song
 sealed interface Row {
     class Title(val text: String) : Row
     class SongLine(val song: Song, val onClick: () -> Unit) : Row
-    class Strip(val cards: List<Card>) : Row
+    /** [onSong] plays the card at an index; without it a card plays or opens by itself. */
+    class Strip(val cards: List<Card>, val onSong: ((Int) -> Unit)? = null) : Row
     class Suggestion(val text: String) : Row
     class Message(val text: String, val action: Int? = null, val onClick: () -> Unit = {}) : Row
     class Actions(val play: () -> Unit, val shuffle: () -> Unit) : Row
@@ -148,7 +149,8 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
         }
 
         override fun bind(row: Row) {
-            cards.cards = (row as Row.Strip).cards
+            cards.onSong = (row as Row.Strip).onSong
+            cards.cards = row.cards
             (itemView as RecyclerView).scrollToPosition(0)
         }
 
@@ -156,6 +158,7 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
     }
 
     private inner class CardAdapter : RecyclerView.Adapter<CardHolder>() {
+        var onSong: ((Int) -> Unit)? = null
         var cards: List<Card> = emptyList()
             @SuppressLint("NotifyDataSetChanged")
             set(value) {
@@ -165,9 +168,9 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
 
         override fun getItemCount() = cards.size
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = CardHolder(parent.context)
-        override fun onBindViewHolder(holder: CardHolder, position: Int) = holder.bind(cards[position])
+        override fun onBindViewHolder(holder: CardHolder, position: Int) = holder.bind(cards[position], onSong)
         override fun onBindViewHolder(holder: CardHolder, position: Int, payloads: List<Any>) =
-            if (PLAYING in payloads) holder.playingChanged() else holder.bind(cards[position])
+            if (PLAYING in payloads) holder.playingChanged() else holder.bind(cards[position], onSong)
     }
 
     private inner class CardHolder(c: Context) : RecyclerView.ViewHolder(LinearLayout(c)) {
@@ -175,6 +178,7 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
         private val title = c.text(u, 20)
         private val subtitle = c.text(u, 17, Palette.DIM)
         private var card: Card? = null
+        private var onSong: ((Int) -> Unit)? = null
 
         init {
             (itemView as LinearLayout).apply {
@@ -186,12 +190,13 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
                 addView(image, LinearLayout.LayoutParams(u(CARD), u(CARD)))
                 addView(title, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(10) })
                 addView(subtitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(5) })
-                setOnClickListener { card?.let(actions::openCard) }
+                setOnClickListener { onSong?.invoke(bindingAdapterPosition.coerceAtLeast(0)) ?: card?.let(actions::openCard) }
                 setOnLongClickListener { card?.takeIf { it.kind == Card.Kind.SONG }?.let { actions.songMenu(it.toSong()) }; true }
             }
         }
 
-        fun bind(next: Card) {
+        fun bind(next: Card, onSong: ((Int) -> Unit)?) {
+            this.onSong = onSong
             card = next
             title.text = next.title
             subtitle.text = next.subtitle

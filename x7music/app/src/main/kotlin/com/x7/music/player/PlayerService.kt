@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.AtomicFile
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -42,13 +43,13 @@ import androidx.media3.session.SessionCommand
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
-import com.music.innertube.YouTube
-import com.music.innertube.models.WatchEndpoint
 import com.x7.music.MainActivity
 import com.x7.music.R
 import com.x7.music.data.Catalog
 import com.x7.music.data.Library
+import com.x7.music.data.Recommender
 import com.x7.music.data.Song
+import com.x7.music.data.Taste
 import com.x7.music.data.toMediaItem
 import com.x7.music.data.toSong
 import com.x7.music.yt.InnerTubeXPlayer
@@ -87,6 +88,16 @@ class PlayerService : MediaSessionService() {
     private var radioJob: Job? = null
     private var skipWhenRadioComes: String? = null
     private var failures = 0
+
+    /** The song the driver asked for, that the ones added after it go by. */
+    private var anchor: Song? = null
+    private var savedAnchor: Song? = null
+    private var enjoyed: Song? = null
+    private var kids = false
+    private var hearing: Hearing? = null
+    private var skipAsked = false
+    private var skipsInARow = 0
+    private val suggested = HashSet<String>()
     private var retried: String? = null
     private var waitingForNetwork = false
 
@@ -173,6 +184,7 @@ class PlayerService : MediaSessionService() {
 
         override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
             val next = seekCommand == Player.COMMAND_SEEK_TO_NEXT || seekCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+            if (next) skipAsked = true
             if (!next || player.hasNextMediaItem()) return super.handleSeek(mediaItemIndex, positionMs, seekCommand)
             skipWhenRadioComes = player.currentMediaItem?.mediaId
             addRadio()
@@ -199,6 +211,7 @@ class PlayerService : MediaSessionService() {
             val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
             scope.launch {
                 val saved = withContext(Dispatchers.IO) { readQueue() }
+                savedAnchor = saved?.anchor
                 if (saved == null) result.setException(UnsupportedOperationException("nothing was played yet"))
                 else result.set(
                     MediaSession.MediaItemsWithStartPosition(
@@ -216,6 +229,9 @@ class PlayerService : MediaSessionService() {
 
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            heard(finished = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
+            hearing = mediaItem?.let { Hearing(it.toSong(), player.isPlaying) }
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) newQueue(mediaItem?.toSong())
             saveQueueSoon()
             lookAhead()
         }
@@ -224,7 +240,14 @@ class PlayerService : MediaSessionService() {
             if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) saveQueueSoon()
         }
 
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState != Player.STATE_ENDED) return
+            heard(finished = true)
+            hearing = player.currentMediaItem?.let { Hearing(it.toSong(), false) }
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            hearing?.playing(isPlaying, player.duration)
             if (isPlaying) {
                 failures = 0
                 waitingForNetwork = false
@@ -235,6 +258,51 @@ class PlayerService : MediaSessionService() {
         }
 
         override fun onPlayerError(error: PlaybackException) = recover(error)
+    }
+
+    /** How long a song was really heard, however much of it was skipped over or paused. */
+    private class Hearing(val song: Song, playing: Boolean) {
+        private var since = if (playing) SystemClock.elapsedRealtime() else 0L
+        private var heard = 0L
+        private var length = (song.seconds ?: 0) * 1000L
+
+        fun playing(now: Boolean, duration: Long) {
+            if (length == 0L && duration > 0) length = duration
+            if (since > 0) heard += SystemClock.elapsedRealtime() - since
+            since = if (now) SystemClock.elapsedRealtime() else 0L
+        }
+
+        fun value(finished: Boolean, skipped: Boolean): Float? {
+            playing(false, 0)
+            return Taste.value(heard, length, finished, skipped)
+        }
+    }
+
+    /** Learns from the song that ends here. */
+    private fun heard(finished: Boolean) {
+        val skipped = skipAsked && !finished
+        skipAsked = false
+        val song = hearing?.song ?: return
+        val value = hearing?.value(finished, skipped) ?: return
+        hearing = null
+        val forKids = kids || Taste.isKids(song)
+        Timber.i("heard \"${song.title}\": $value${if (forKids) " (kids)" else ""}")
+        io.launch { runCatching { Library.get(this@PlayerService).heard(song, value, forKids) }.onFailure(Timber::w) }
+        if (value > 0) enjoyed = song
+        skipsInARow = if (value < 0) skipsInARow + 1 else 0
+        // Two in a row: what comes next is wrong too.
+        if (skipsInARow >= 2 && !player.shuffleModeEnabled) scope.launch { addRadio(replace = true) }
+    }
+
+    private fun newQueue(first: Song?) {
+        radioJob?.cancel()
+        skipWhenRadioComes = null
+        anchor = savedAnchor ?: first
+        savedAnchor = null
+        enjoyed = null
+        skipsInARow = 0
+        suggested.clear()
+        kids = anchor?.let(Taste::isKids) == true
     }
 
     private fun recover(error: PlaybackException) {
@@ -306,19 +374,30 @@ class PlayerService : MediaSessionService() {
         }
     }
 
-    private fun addRadio() {
+    /** Adds songs at the end. With [replace], they take the place of the suggestions that were not played yet. */
+    private fun addRadio(replace: Boolean = false) {
         if (radioJob?.isActive == true) return
-        val seed = player.getMediaItemAt(player.mediaItemCount - 1).mediaId
+        val anchor = anchor ?: player.currentMediaItem?.toSong() ?: return
+        skipsInARow = 0
         radioJob = scope.launch {
-            val more = withContext(Dispatchers.IO) {
-                YouTube.next(WatchEndpoint(videoId = seed, playlistId = "RDAMVM$seed")).getOrNull()
-                    ?.items.orEmpty().map { it.toSong() }
-            }
+            val current = player.currentMediaItem?.toSong()
+            val queue = songsInQueue()
+            val next = Recommender.next(
+                this@PlayerService, anchor, enjoyed, current.takeIf { !skipAsked }, queue, hurry = skipWhenRadioComes != null,
+            )
+            kids = next.kids
             val wanted = skipWhenRadioComes
             skipWhenRadioComes = null
-            if (player.mediaItemCount == 0 || player.getMediaItemAt(player.mediaItemCount - 1).mediaId != seed) return@launch
-            val known = (0 until player.mediaItemCount).mapTo(HashSet()) { player.getMediaItemAt(it).mediaId }
-            player.addMediaItems(more.filter { known.add(it.id) }.map { playable(it.toMediaItem()) })
+            if (player.mediaItemCount == 0) return@launch
+            if (replace && next.songs.isNotEmpty()) {
+                for (i in player.mediaItemCount - 1 downTo player.currentMediaItemIndex + 1) {
+                    if (player.getMediaItemAt(i).mediaId in suggested) player.removeMediaItem(i)
+                }
+            }
+            val known = songsInQueue().mapTo(HashSet()) { it.id }
+            val songs = next.songs.filter { known.add(it.id) }
+            songs.mapTo(suggested) { it.id }
+            player.addMediaItems(songs.map { playable(it.toMediaItem()) })
             if (wanted != null && wanted == player.currentMediaItem?.mediaId && player.hasNextMediaItem()) {
                 player.seekToNextMediaItem()
                 if (player.playerError != null) player.prepare()
@@ -326,8 +405,10 @@ class PlayerService : MediaSessionService() {
         }
     }
 
+    private fun songsInQueue() = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).toSong() }
+
     @Serializable
-    private data class SavedQueue(val songs: List<Song>, val index: Int, val position: Long)
+    private data class SavedQueue(val songs: List<Song>, val index: Int, val position: Long, val anchor: Song? = null)
 
     private val queueFile by lazy { AtomicFile(File(filesDir, "queue.json")) }
 
@@ -338,6 +419,7 @@ class PlayerService : MediaSessionService() {
     private suspend fun restoreQueue() {
         val saved = withContext(Dispatchers.IO) { readQueue() } ?: return
         if (player.mediaItemCount == 0) {
+            savedAnchor = saved.anchor
             player.setMediaItems(saved.songs.map { playable(it.toMediaItem()) }, saved.index, saved.position)
         }
     }
@@ -355,7 +437,7 @@ class PlayerService : MediaSessionService() {
         val index = player.currentMediaItemIndex
         val first = (index - SAVED_SONGS / 4).coerceAtLeast(0)
         val last = (first + SAVED_SONGS).coerceAtMost(player.mediaItemCount)
-        val queue = SavedQueue((first until last).map { player.getMediaItemAt(it).toSong() }, index - first, player.currentPosition)
+        val queue = SavedQueue((first until last).map { player.getMediaItemAt(it).toSong() }, index - first, player.currentPosition, anchor)
         withContext(Dispatchers.IO) {
             runCatching {
                 val out = queueFile.startWrite()
