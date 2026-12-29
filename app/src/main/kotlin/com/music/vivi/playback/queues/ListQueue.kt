@@ -7,7 +7,10 @@ package com.music.vivi.playback.queues
 
 import androidx.media3.common.MediaItem
 import com.music.vivi.extensions.metadata
+import com.music.vivi.extensions.toMediaItem
 import com.music.vivi.models.MediaMetadata
+import com.music.vivi.recommendation.Recommender
+import com.music.vivi.recommendation.toTrack
 
 class ListQueue(
     val title: String? = null,
@@ -15,13 +18,22 @@ class ListQueue(
     val startIndex: Int = 0,
     val position: Long = 0L,
     val isRadio: Boolean = false,
-) : Queue {
+) : SuggestingQueue {
+    // A radio that was playing when the car was switched off goes on from the song it had reached.
+    private val given = items.mapNotNullTo(ArrayList()) { it.metadata?.toTrack() }
+    private var started = false
+    override val suggested: Set<String>
+        get() = if (isRadio) given.mapTo(HashSet()) { it.id } else emptySet()
+
     override val preloadItem: MediaMetadata?
         get() = items.getOrNull(startIndex)?.metadata
 
-    override suspend fun getInitialStatus() = Queue.Status(title, items, startIndex, position)
+    override suspend fun getInitialStatus() = Queue.Status(title, items, startIndex, position).also { started = true }
 
-    override fun hasNextPage(): Boolean = false
+    override fun hasNextPage(): Boolean = isRadio && started && preloadItem != null
 
-    override suspend fun nextPage() = throw UnsupportedOperationException()
+    override suspend fun nextPage(): List<MediaItem> {
+        val anchor = preloadItem?.toTrack() ?: return emptyList()
+        return Recommender.next(anchor, given).onEach { given += it.toTrack() }.map { it.toMediaItem() }
+    }
 }

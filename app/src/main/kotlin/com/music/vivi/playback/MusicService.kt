@@ -205,9 +205,12 @@ import com.music.vivi.playback.audio.SilenceDetectorAudioProcessor
 import com.music.vivi.playback.queues.EmptyQueue
 import com.music.vivi.playback.queues.ListQueue
 import com.music.vivi.playback.queues.Queue
+import com.music.vivi.playback.queues.SuggestingQueue
 import com.music.vivi.playback.queues.YouTubeQueue
 import com.music.vivi.playback.queues.filterExplicit
 import com.music.vivi.playback.queues.filterVideoSongs
+import com.music.vivi.recommendation.ListeningTracker
+import com.music.vivi.recommendation.Recommender
 import com.music.vivi.utils.CoilBitmapLoader
 import com.music.vivi.utils.DiscordRPC
 import com.music.vivi.utils.InnerTubeXPlayer
@@ -664,6 +667,7 @@ class MusicService :
 
     override fun onCreate() {
         super.onCreate()
+        Recommender.initialize(this, database)
         isRunning = true
 
         // Player rediness reset to false
@@ -2773,11 +2777,49 @@ class MusicService :
     }
 
     private var previousMediaItemIndex = C.INDEX_UNSET
+    private val listeningTracker = ListeningTracker()
+
+    private fun learn(reason: Int) {
+        val forward = player.shuffleModeEnabled || player.currentMediaItemIndex == previousMediaItemIndex + 1
+        val wrong = listeningTracker.next(
+            next = player.currentMetadata,
+            playing = player.isPlaying,
+            finished = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
+            skipped = reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && forward,
+        ) { song, value ->
+            if (!dataStore.get(PauseListenHistoryKey, false)) {
+                scope.launch(Dispatchers.IO) { runCatching { Recommender.skipped(song, value) }.onFailure(::reportException) }
+            }
+        }
+        if (wrong) chooseAnew()
+    }
+
+    /** Replaces the suggestions that were not played yet. */
+    private fun chooseAnew() {
+        val queue = currentQueue as? SuggestingQueue ?: return
+        if (player.shuffleModeEnabled || !queue.hasNextPage() || !dataStore.get(AutoLoadMoreKey, true)) return
+        scope.launch(SilentHandler) {
+            val old = queue.suggested
+            val items = withContext(Dispatchers.IO) {
+                queue.nextPage()
+                    .filterExplicit(dataStore.get(HideExplicitKey, false))
+                    .filterVideoSongs(dataStore.get(HideVideoSongsKey, false))
+                    .withoutUnplayable()
+            }
+            if (currentQueue !== queue || items.isEmpty()) return@launch
+            for (i in player.mediaItemCount - 1 downTo player.currentMediaItemIndex + 1) {
+                if (player.getMediaItemAt(i).mediaId in old) player.removeMediaItem(i)
+            }
+            player.addMediaItems(items)
+        }
+    }
 
     override fun onMediaItemTransition(
         mediaItem: MediaItem?,
         reason: Int,
     ) {
+        learn(reason)
+
         // Force Repeat One if the player ignored it and auto-advanced
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
             if (previousMediaItemIndex != C.INDEX_UNSET && previousMediaItemIndex < player.mediaItemCount) {
@@ -3089,6 +3131,7 @@ class MusicService :
 
         // Widget and Discord RPC updates
         if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED)) {
+            listeningTracker.playing(player.isPlaying)
             updateWidgetUI(player.isPlaying)
             if (player.isPlaying) {
                 startWidgetUpdates()

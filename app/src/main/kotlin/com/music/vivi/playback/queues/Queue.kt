@@ -48,6 +48,12 @@ interface Queue {
     }
 }
 
+/** A queue whose later songs are chosen while it plays, and may be chosen anew. */
+interface SuggestingQueue : Queue {
+    /** Ids of the songs that were chosen, not asked for. */
+    val suggested: Set<String>
+}
+
 fun List<MediaItem>.filterExplicit(enabled: Boolean = true) =
     if (enabled) {
         filterNot {

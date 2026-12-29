@@ -71,7 +71,7 @@ object VideoSubstitute {
             .sortedWith(compareByDescending<SongItem> { byArtist(it) }.thenBy { durationDiff(it) })
     }
 
-    private fun normalize(text: String): String =
+    fun normalize(text: String): String =
         Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD)
             .replace(diacritics, "")
             .replace('đ', 'd')

@@ -9,8 +9,13 @@ import androidx.media3.common.MediaItem
 import com.music.innertube.YouTube
 import com.music.innertube.models.WatchEndpoint
 import com.music.vivi.extensions.toMediaItem
+import com.music.innertube.pages.NextResult
 import com.music.innertube.pages.RadioChip
 import com.music.vivi.models.MediaMetadata
+import com.music.vivi.models.toMediaMetadata
+import com.music.vivi.recommendation.Recommender
+import com.music.vivi.recommendation.Track
+import com.music.vivi.recommendation.toTrack
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,7 +28,26 @@ val Queue.YouTubeQueue: YouTubeQueue?
 class YouTubeQueue(
     var endpoint: WatchEndpoint,
     override val preloadItem: MediaMetadata? = null,
-) : Queue {
+) : SuggestingQueue {
+    /** The song whose radio this is; null for playlists, albums and radios of a chosen mood, which play as YouTube gives them. */
+    private val radioOf = endpoint.videoId?.takeIf {
+        endpoint.params == null && (endpoint.playlistId == null || endpoint.playlistId == "RDAMVM$it")
+    }
+    private var anchor: Track? = null
+    private val given = ArrayList<Track>()
+    override val suggested: Set<String>
+        get() = given.mapTo(HashSet()) { it.id }
+
+    /** The song asked for, then the songs chosen for it. */
+    private suspend fun suggestions(result: NextResult): List<MediaItem>? {
+        val song = result.items.firstOrNull { it.id == radioOf }?.toMediaMetadata() ?: preloadItem?.takeIf { it.id == radioOf } ?: return null
+        val chosen = Recommender.first(song.toTrack(), result.items, result.continuation) ?: return null
+        anchor = song.toTrack()
+        given.clear()
+        (listOf(song) + chosen).mapTo(given) { it.toTrack() }
+        return (listOf(song) + chosen).map { it.toMediaItem() }
+    }
+
     private val _radioChips = MutableStateFlow<List<RadioChip>>(emptyList())
     override val radioChips: StateFlow<List<RadioChip>> = _radioChips.asStateFlow()
 
@@ -63,6 +87,7 @@ class YouTubeQueue(
                     _radioChips.value = nextResult.radioChips
                     timber.log.Timber.tag("Chippy").e("YouTubeQueue fetched NextResult, pushing ${nextResult.radioChips.size} chips to StateFlow! Endpoint: ${endpoint.playlistId}")
                     retryCount = 0
+                    suggestions(nextResult)?.let { return@withContext Queue.Status(nextResult.title, it, 0) }
                     return@withContext Queue.Status(
                         title = nextResult.title,
                         items = nextResult.items.map { it.toMediaItem() },
@@ -97,10 +122,13 @@ class YouTubeQueue(
         }
     }
 
-    override fun hasNextPage(): Boolean = continuation != null
+    override fun hasNextPage(): Boolean = anchor != null || continuation != null
 
     override suspend fun nextPage(): List<MediaItem> {
         return withContext(IO) {
+            anchor?.let { song ->
+                return@withContext Recommender.next(song, given).onEach { given += it.toTrack() }.map { it.toMediaItem() }
+            }
             var lastException: Throwable? = null
             
             for (attempt in 0..maxRetries) {

@@ -41,6 +41,7 @@ import com.music.vivi.db.entities.SpeedDialItem
 import com.music.vivi.extensions.filterVideoSongs
 import com.music.vivi.extensions.toEnum
 import com.music.vivi.models.SimilarRecommendation
+import com.music.vivi.recommendation.Recommender
 import com.music.vivi.ui.screens.wrapped.WrappedAudioService
 import com.music.vivi.ui.screens.wrapped.WrappedConstants
 import com.music.vivi.ui.screens.wrapped.WrappedManager
@@ -50,6 +51,7 @@ import com.music.vivi.utils.get
 import com.music.vivi.utils.reportException
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -471,6 +473,20 @@ class HomeViewModel @Inject constructor(
         val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
         if (quickPicksEnum.first() != QuickPicks.QUICK_PICKS) {
             android.util.Log.d("QP_TIMING", "[Phase2] skipped — mode is not QUICK_PICKS")
+            return
+        }
+
+        Recommender.initialize(context, database)
+        val mix = runCatching { Recommender.mix() }.onFailure { if (it is CancellationException) throw it else reportException(it) }
+            .getOrDefault(emptyList())
+            .mapNotNull { song ->
+                database.song(song.id).first() ?: run {
+                    database.insert(song)
+                    database.song(song.id).first()
+                }
+            }.filterVideoSongs(hideVideoSongs)
+        if (mix.isNotEmpty()) {
+            quickPicks.value = mix
             return
         }
 
