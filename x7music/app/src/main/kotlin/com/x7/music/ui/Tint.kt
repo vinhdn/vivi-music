@@ -9,6 +9,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.x7.music.Perf
 import com.x7.music.data.sized
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,8 +22,10 @@ object Tint {
 
     fun cached(url: String?): Int? = url?.let(known::get)
 
+    fun clear() = known.evictAll()
+
     suspend fun of(context: Context, url: String?): Int {
-        if (url == null) return Palette.RAISED
+        if (url == null || !Perf.allowTint) return Palette.RAISED
         known.get(url)?.let { return it }
         return withContext(Dispatchers.Default) {
             val request = ImageRequest.Builder(context).data(url.sized(64)).size(SIZE, SIZE).allowHardware(false).build()

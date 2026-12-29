@@ -15,6 +15,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.x7.music.Perf
 import com.x7.music.R
 
 interface PlayerActions {
@@ -43,16 +44,18 @@ class PlayerPanel(
     private val length = context.text(u, 18, Palette.SOFT)
     private val coverSize = if (wide) 176 else 232
     private var duration = 0L
+    private var lastTint = 0
     private val seek = SeekView(context, u) { actions.seekTo((it * duration).toLong()) }
-    private val play = context.button(u, R.drawable.ic_play, R.string.play, 24, Palette.ACCENT) { actions.togglePlay() }
+    private val play = context.button(u, R.drawable.ic_play, R.string.play, 24, Palette.TEXT) { actions.togglePlay() }
     private val like = context.button(u, R.drawable.ic_favorite_border, R.string.like, 16) { actions.toggleLike(); it.pop() }
     private val shuffle = context.button(u, R.drawable.ic_shuffle, R.string.shuffle, 20) { actions.toggleShuffle() }
     private val repeat = context.button(u, R.drawable.ic_repeat, R.string.repeat, 20) { actions.cycleRepeat() }
     private val upNext = RowAdapter(u, rows, Palette.SOFT)
+    private val upNextList: RecyclerView
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(Palette.RAISED)
+        showTint(Palette.RAISED)
         isClickable = true
         addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -87,11 +90,12 @@ class PlayerPanel(
                 addView(button, FrameLayout.LayoutParams(u(size), u(size), Gravity.CENTER))
             }, LayoutParams(0, MATCH_PARENT, 1f))
         }, MATCH_PARENT, u(100))
+        addView(context.hairline(), LayoutParams(MATCH_PARENT, 1).apply { topMargin = u(8); marginStart = u(20); marginEnd = u(20) })
         addView(context.text(u, 22, bold = true).apply {
             setText(R.string.up_next)
             setPadding(u(24), u(14), u(24), u(10))
         }, MATCH_PARENT, WRAP_CONTENT)
-        addView(RecyclerView(context).apply {
+        upNextList = RecyclerView(context).apply {
             layoutManager = LinearLayoutManager(context)
             adapter = upNext
             setHasFixedSize(true)
@@ -99,13 +103,25 @@ class PlayerPanel(
             overScrollMode = View.OVER_SCROLL_NEVER
             clipToPadding = false
             setPadding(u(8), 0, u(8), u(8))
-        }, LayoutParams(MATCH_PARENT, 0, 1f))
+        }
+        applyPerfTier()
+        addView(upNextList, LayoutParams(MATCH_PARENT, 0, 1f))
         seek.onDrag = { position.text = time((it * duration).toLong()) }
+    }
+
+    fun applyPerfTier() {
+        upNextList.setItemViewCacheSize(Perf.itemCacheSize)
+        upNextList.recycledViewPool.setMaxRecycledViews(RowAdapter.SONG, Perf.poolCap(16))
+        upNext.applyPerfTier()
     }
 
     fun open() {
         if (visibility == View.VISIBLE) return
         visibility = View.VISIBLE
+        if (!Perf.allowAnimations) {
+            translationY = 0f
+            return
+        }
         translationY = u(72).toFloat()
         animate().translationY(0f).setDuration(200).setInterpolator(DecelerateInterpolator(2.5f)).start()
     }
@@ -126,7 +142,11 @@ class PlayerPanel(
 
     fun playingChanged() = upNext.playingChanged()
 
-    fun showTint(color: Int) = setBackgroundColor(color)
+    fun showTint(color: Int) {
+        if (lastTint == color) return
+        lastTint = color
+        background = gradientBox(color, 0xFF121214.toInt(), 0)
+    }
 
     fun tick(player: Player) {
         duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
@@ -141,25 +161,36 @@ class PlayerPanel(
 }
 
 @SuppressLint("ViewConstructor")
-class MiniBar(context: Context, private val u: Units, actions: PlayerActions, onOpen: () -> Unit) : LinearLayout(context) {
+class MiniBar(context: Context, private val u: Units, actions: PlayerActions, onOpen: () -> Unit) : FrameLayout(context) {
     private val cover = ImageView(context)
     private val title = context.text(u, 22, bold = true)
     private val artist = context.text(u, 18, Palette.SOFT)
     private val play = context.button(u, R.drawable.ic_play, R.string.play, 18) { actions.togglePlay() }
+    private val progress = View(context).apply {
+        setBackgroundColor(Palette.TEXT)
+        pivotX = 0f
+        scaleX = 0f
+    }
+    private var lastTint = 0
 
     init {
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(u(16), 0, u(8), 0)
-        background = pressable(Palette.RAISED, 0)
-        addView(cover, LayoutParams(u(68), u(68)))
-        addView(LinearLayout(context).apply {
-            orientation = VERTICAL
-            addView(title, MATCH_PARENT, WRAP_CONTENT)
-            addView(artist, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(6) })
-        }, LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = u(16) })
-        addView(context.button(u, R.drawable.ic_skip_previous, R.string.previous, 18) { actions.previous() }, u(80), u(80))
-        addView(play, u(80), u(80))
-        addView(context.button(u, R.drawable.ic_skip_next, R.string.next, 18) { actions.next() }, u(80), u(80))
+        showTint(Palette.RAISED)
+        clipToOutline = true
+        val row = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(u(14), 0, u(8), 0)
+            addView(cover, LinearLayout.LayoutParams(u(60), u(60)))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(title, MATCH_PARENT, WRAP_CONTENT)
+                addView(artist, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(4) })
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = u(14) })
+            addView(context.button(u, R.drawable.ic_skip_previous, R.string.previous, 18) { actions.previous() }, u(76), u(76))
+            addView(play, u(76), u(76))
+            addView(context.button(u, R.drawable.ic_skip_next, R.string.next, 18) { actions.next() }, u(76), u(76))
+        }
+        addView(row, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        addView(progress, LayoutParams(MATCH_PARENT, u(3).coerceAtLeast(2), Gravity.BOTTOM))
         setOnClickListener { onOpen() }
     }
 
@@ -167,11 +198,22 @@ class MiniBar(context: Context, private val u: Units, actions: PlayerActions, on
         visibility = if (player.mediaItemCount == 0) View.GONE else View.VISIBLE
         title.text = player.mediaMetadata.title ?: ""
         artist.text = player.mediaMetadata.artist ?: ""
-        cover.cover(player.mediaMetadata.artworkUri?.toString(), u(68), u(10))
+        cover.cover(player.mediaMetadata.artworkUri?.toString(), u(60), u(10))
         play.showsPause(player)
+        tick(player)
     }
 
-    fun showTint(color: Int) { background = pressable(color, 0) }
+    fun tick(player: Player) {
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+            ?: player.mediaMetadata.extras?.getInt("seconds")?.times(1000L) ?: 0L
+        progress.scaleX = if (duration > 0) (player.currentPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    }
+
+    fun showTint(color: Int) {
+        if (lastTint == color) return
+        lastTint = color
+        background = pressable(color, u(16), Palette.HAIRLINE)
+    }
 }
 
 private fun ImageView.showsPause(player: Player) {

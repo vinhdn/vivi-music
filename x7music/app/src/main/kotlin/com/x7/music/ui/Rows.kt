@@ -2,6 +2,8 @@ package com.x7.music.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -14,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.x7.music.Perf
 import com.x7.music.R
 import com.x7.music.data.Card
 import com.x7.music.data.Song
@@ -53,11 +56,16 @@ interface RowActions {
 
 /** Every page is one list of these rows, so that nothing off screen is ever laid out. */
 class RowAdapter(private val u: Units, private val actions: RowActions, private val dim: Int = Palette.DIM) : RecyclerView.Adapter<RowAdapter.Holder>() {
-    private val cardPool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, 24) }
+    private val cardPool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, Perf.poolCap(24)) }
+
+    fun applyPerfTier() {
+        cardPool.setMaxRecycledViews(0, Perf.poolCap(24))
+    }
 
     var rows: List<Row> = emptyList()
         @SuppressLint("NotifyDataSetChanged")
         set(value) {
+            if (field === value) return
             field = value
             notifyDataSetChanged()
         }
@@ -131,6 +139,7 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
             }
         }
         private var line: Row.SongLine? = null
+        private var wasPlaying = false
 
         init {
             (itemView as LinearLayout).apply {
@@ -161,7 +170,12 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
         }
 
         override fun playingChanged() {
-            title.setTextColor(if (line?.song?.id == actions.playingId) Palette.ACCENT else Palette.TEXT)
+            val playing = line?.song?.id == actions.playingId
+            title.setTextColor(if (playing) Palette.ACCENT else Palette.TEXT)
+            if (playing != wasPlaying) {
+                wasPlaying = playing
+                itemView.background = pressable(if (playing) Palette.ACCENT_SOFT else 0, u(14))
+            }
             heart.showLiked(line?.song?.id?.let(actions::isLiked) == true, dim)
         }
     }
@@ -171,6 +185,18 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
         private val artists = c.text(u, 20, Palette.SOFT, lines = 2)
         private val card = LinearLayout(c)
         private var hero: Row.Hero? = null
+        private var bgColor = 0
+
+        private fun setCardColor(color: Int) {
+            if (bgColor == color) return
+            bgColor = color
+            val r = u(22)
+            card.background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), box(Palette.PRESSED, r, Palette.HAIRLINE))
+                addState(intArrayOf(android.R.attr.state_focused), box(Palette.PRESSED, r, Palette.HAIRLINE))
+                addState(intArrayOf(), gradientBox(color, 0xFF1C1D22.toInt(), r, GradientDrawable.Orientation.TL_BR, Palette.HAIRLINE))
+            }
+        }
 
         init {
             (itemView as FrameLayout).addView(card, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply {
@@ -199,8 +225,8 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
             val hero = (row as Row.Hero).also { hero = it }
             artists.text = hero.songs.map { it.artist.substringBefore(",") }.distinct().take(5).joinToString(", ")
             covers.forEachIndexed { i, view -> view.cover(hero.songs.getOrNull(i)?.thumbnail, u(SIZES[i]), u(12)) }
-            card.background = pressable(Palette.RAISED, u(24))
-            actions.tint(hero.songs.firstOrNull()?.thumbnail) { if (this.hero === hero) card.background = pressable(it, u(24)) }
+            setCardColor(Palette.RAISED)
+            actions.tint(hero.songs.firstOrNull()?.thumbnail) { if (this.hero === hero) setCardColor(it) }
         }
     }
 
@@ -212,7 +238,7 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
         init {
             (itemView as FrameLayout).addView(LinearLayout(c).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                background = pressable(Palette.SURFACE, u(14))
+                background = pressable(Palette.SURFACE, u(14), Palette.HAIRLINE)
                 isFocusable = true
                 addView(image, u(80), u(80))
                 addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = u(16); marginEnd = u(12) })
@@ -243,6 +269,9 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
 
     private inner class ChipsHolder(c: Context) : Holder(HorizontalScrollView(c).sized(u(88))) {
         private val chips = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
+        private var lastLabels: List<Int> = emptyList()
+        private var lastSelected = -1
+        private var onSelect: (Int) -> Unit = {}
 
         init {
             (itemView as HorizontalScrollView).apply {
@@ -256,14 +285,24 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
 
         override fun bind(row: Row) {
             row as Row.Chips
-            chips.removeAllViews()
-            row.labels.forEachIndexed { i, label ->
-                chips.addView(chips.context.pill(u, label) { row.onSelect(i) }.apply {
-                    if (i != row.selected) return@apply
-                    background = pressable(Palette.TEXT, u(32))
-                    setTextColor(Palette.BACKGROUND)
-                },
-                    LinearLayout.LayoutParams(WRAP_CONTENT, u(64)).apply { marginEnd = u(12) })
+            onSelect = row.onSelect
+            if (lastLabels != row.labels) {
+                lastLabels = row.labels
+                lastSelected = -1
+                chips.removeAllViews()
+                row.labels.forEachIndexed { i, label ->
+                    chips.addView(chips.context.pill(u, label) { onSelect(i) },
+                        LinearLayout.LayoutParams(WRAP_CONTENT, u(64)).apply { marginEnd = u(12) })
+                }
+            }
+            if (lastSelected != row.selected) {
+                lastSelected = row.selected
+                for (i in 0 until chips.childCount) {
+                    val view = chips.getChildAt(i) as TextView
+                    val active = i == row.selected
+                    view.background = pressable(if (active) Palette.TEXT else Palette.RAISED, u(32), if (active) 0 else Palette.HAIRLINE)
+                    view.setTextColor(if (active) Palette.ON_LIGHT else Palette.TEXT)
+                }
             }
         }
     }
@@ -313,9 +352,9 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
             (itemView as LinearLayout).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(u(16), u(32), 0, 0)
-                addView(View(c).apply { background = box(Palette.SURFACE, u(8)) }, u(220), u(28))
+                addView(View(c).apply { background = box(Palette.SURFACE, u(8), Palette.HAIRLINE) }, u(220), u(28))
                 addView(LinearLayout(c).apply {
-                    repeat(8) { addView(View(c).apply { background = box(Palette.SURFACE, u(12)) },
+                    repeat(8) { addView(View(c).apply { background = box(Palette.SURFACE, u(12), Palette.HAIRLINE) },
                         LinearLayout.LayoutParams(u(CARD), u(CARD)).apply { marginEnd = u(16) }) }
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = u(20) })
             }
@@ -326,6 +365,7 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
 
     private inner class StripHolder(c: Context) : Holder(RecyclerView(c).sized(u(CARD + 84))) {
         private val cards = CardAdapter()
+        private var lastCards: List<Card>? = null
 
         init {
             (itemView as RecyclerView).apply {
@@ -344,9 +384,12 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
         }
 
         override fun bind(row: Row) {
-            cards.onSong = (row as Row.Strip).onSong
+            row as Row.Strip
+            cards.onSong = row.onSong
+            val changed = lastCards !== row.cards
+            lastCards = row.cards
             cards.cards = row.cards
-            (itemView as RecyclerView).scrollToPosition(0)
+            if (changed) (itemView as RecyclerView).scrollToPosition(0)
         }
 
         override fun playingChanged() = cards.notifyItemRangeChanged(0, cards.itemCount, PLAYING)
@@ -357,6 +400,7 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
         var cards: List<Card> = emptyList()
             @SuppressLint("NotifyDataSetChanged")
             set(value) {
+                if (field === value) return
                 field = value
                 notifyDataSetChanged()
             }

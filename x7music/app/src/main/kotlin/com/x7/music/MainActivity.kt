@@ -20,6 +20,7 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -68,6 +69,7 @@ import com.x7.music.ui.VoiceOverlay
 import com.x7.music.ui.box
 import com.x7.music.ui.button
 import com.x7.music.ui.cover
+import com.x7.music.ui.hairline
 import com.x7.music.ui.pressable
 import com.x7.music.ui.text
 import kotlinx.coroutines.CancellationException
@@ -112,9 +114,13 @@ class MainActivity : Activity(), RowActions, PlayerActions {
     private lateinit var panel: PlayerPanel
     private lateinit var avatar: ImageView
     private lateinit var clear: View
+    private var narrowContent: View? = null
     private var mini: MiniBar? = null
+    private val perfListener: (PerfTier) -> Unit = { runOnUiThread { applyPerfTier() } }
+    private class TabItem(val box: View, val icon: ImageView, val label: TextView?)
+
     private var wide = true
-    private var tabButtons: Map<Page, ImageView> = emptyMap()
+    private var tabButtons: Map<Page, TabItem> = emptyMap()
     private var voice: VoiceOverlay? = null
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -130,6 +136,8 @@ class MainActivity : Activity(), RowActions, PlayerActions {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         live = this
+        Perf.init(this)
+        Perf.addListener(perfListener)
         build()
         select(home)
         connect()
@@ -162,12 +170,14 @@ class MainActivity : Activity(), RowActions, PlayerActions {
     override fun onStart() {
         super.onStart()
         visible = true
+        Perf.startFrameWatch()
         showPlayer()
         if (current === library || current === home && homeIsOld()) refresh(current)
     }
 
     override fun onStop() {
         visible = false
+        Perf.stopFrameWatch()
         ticker?.cancel()
         closeVoice()
         super.onStop()
@@ -175,19 +185,45 @@ class MainActivity : Activity(), RowActions, PlayerActions {
 
     override fun onDestroy() {
         if (live === this) live = null
+        Perf.removeListener(perfListener)
         scope.cancel()
         controllerFuture?.let(MediaController::releaseFuture)
         super.onDestroy()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        Perf.noteActivity()
+        return super.dispatchTouchEvent(ev)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
             voice != null -> closeVoice()
-            mini != null && panel.visibility == View.VISIBLE -> panel.visibility = View.GONE
+            mini != null && panel.visibility == View.VISIBLE -> showPanel(false)
             opened.isNotEmpty() -> back()
             tab !== home -> select(home)
             else -> moveTaskToBack(true)
+        }
+    }
+
+    private fun applyPerfTier() {
+        if (!::list.isInitialized) return
+        list.setItemViewCacheSize(Perf.itemCacheSize)
+        list.recycledViewPool.setMaxRecycledViews(RowAdapter.SONG, Perf.poolCap(20))
+        list.recycledViewPool.setMaxRecycledViews(RowAdapter.TILE, Perf.poolCap(12))
+        adapter.applyPerfTier()
+        panel.applyPerfTier()
+    }
+
+    /** Hide the list underneath the full-screen player in narrow panes so the GPU never paints covered rows. */
+    private fun showPanel(open: Boolean) {
+        if (open) {
+            panel.open()
+            narrowContent?.visibility = View.INVISIBLE
+        } else {
+            panel.visibility = View.GONE
+            narrowContent?.visibility = View.VISIBLE
         }
     }
 
@@ -220,9 +256,9 @@ class MainActivity : Activity(), RowActions, PlayerActions {
             overScrollMode = View.OVER_SCROLL_NEVER
             clipToPadding = false
             setPadding(u(8), 0, u(8), u(16))
-            recycledViewPool.setMaxRecycledViews(RowAdapter.SONG, 20)
         }
-        panel = PlayerPanel(this, u, this, this, onClose = if (wide) null else ({ panel.visibility = View.GONE }))
+        panel = PlayerPanel(this, u, this, this, onClose = if (wide) null else ({ showPanel(false) }))
+        applyPerfTier()
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -232,22 +268,30 @@ class MainActivity : Activity(), RowActions, PlayerActions {
         }
         val main = if (wide) LinearLayout(this).apply {
             mini = null
-            addView(navigation(vertical = true), u(112), MATCH_PARENT)
+            narrowContent = null
+            addView(navigation(vertical = true), u(116), MATCH_PARENT)
+            addView(hairline(), 1, MATCH_PARENT)
             addView(content, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+            addView(hairline(), 1, MATCH_PARENT)
             addView(panel, u(500), MATCH_PARENT)
         } else LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            mini = MiniBar(context, u, this@MainActivity) { panel.open() }
+            mini = MiniBar(context, u, this@MainActivity) { showPanel(true) }
+            val underneath = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(content, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+                addView(mini, LinearLayout.LayoutParams(MATCH_PARENT, u(84)).apply {
+                    setMargins(u(12), u(4), u(12), u(8))
+                })
+            }
+            narrowContent = underneath
             addView(FrameLayout(context).apply {
-                addView(LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(content, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-                    addView(mini, MATCH_PARENT, u(88))
-                }, MATCH_PARENT, MATCH_PARENT)
+                addView(underneath, MATCH_PARENT, MATCH_PARENT)
                 addView(panel, MATCH_PARENT, MATCH_PARENT)
                 panel.visibility = View.GONE
             }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addView(navigation(vertical = false), MATCH_PARENT, u(80))
+            addView(hairline(), MATCH_PARENT, 1)
+            addView(navigation(vertical = false), MATCH_PARENT, u(58))
         }
         root = FrameLayout(this).apply {
             // Takes the focus that the search field would get by itself, and with it the keyboard.
@@ -267,22 +311,42 @@ class MainActivity : Activity(), RowActions, PlayerActions {
         orientation = if (vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         gravity = if (vertical) Gravity.CENTER_HORIZONTAL else Gravity.CENTER
         setBackgroundColor(Palette.SURFACE)
+        if (vertical) setPadding(u(10), u(10), u(10), 0) else setPadding(0, u(6), 0, u(6))
         fun params() = if (vertical) {
-            LinearLayout.LayoutParams(u(92), u(92)).apply { topMargin = u(12); bottomMargin = u(12) }
+            LinearLayout.LayoutParams(MATCH_PARENT, u(86)).apply { topMargin = u(6); bottomMargin = u(6) }
         } else {
-            LinearLayout.LayoutParams(0, MATCH_PARENT, 1f)
+            LinearLayout.LayoutParams(u(88), MATCH_PARENT).apply { marginStart = u(10); marginEnd = u(10) }
         }
-        fun tabButton(page: Page, icon: Int, label: Int) =
-            button(u, icon, label, if (vertical) 24 else 18) { select(page) }.also { addView(it, params()) }
+        fun tabButton(page: Page, iconRes: Int, labelRes: Int): TabItem {
+            val icon = ImageView(context).apply {
+                setImageResource(iconRes)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            val label = if (vertical) text(u, 14, Palette.DIM, bold = true).apply {
+                setText(labelRes)
+                gravity = Gravity.CENTER
+            } else null
+            val item = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isFocusable = true
+                contentDescription = context.getString(labelRes)
+                addView(icon, u(if (vertical) 30 else 28), u(if (vertical) 30 else 28))
+                label?.let { addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(5) }) }
+                setOnClickListener { select(page) }
+            }
+            addView(item, params())
+            return TabItem(item, icon, label)
+        }
         tabButtons = mapOf(
             home to tabButton(home, R.drawable.ic_home, R.string.home),
             search to tabButton(search, R.drawable.ic_search, R.string.search),
             library to tabButton(library, R.drawable.ic_library, R.string.library),
         )
         if (vertical) {
-            addView(micButton(24), params())
+            addView(micButton(22), LinearLayout.LayoutParams(u(82), u(82)).apply { topMargin = u(14) })
             addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
-            addView(avatar(), LinearLayout.LayoutParams(u(64), u(64)).apply { bottomMargin = u(24) })
+            addView(avatar(), LinearLayout.LayoutParams(u(64), u(64)).apply { bottomMargin = u(22) })
         }
     }
 
@@ -296,7 +360,7 @@ class MainActivity : Activity(), RowActions, PlayerActions {
         setPadding(u(if (wide) 20 else 12), u(12), u(if (wide) 20 else MIC_ROOM), u(8))
         val old = if (::searchField.isInitialized) searchField.text.toString() else ""
         searchField = EditText(context).apply {
-            background = box(Palette.RAISED, u(34))
+            background = box(Palette.SURFACE, u(34), Palette.HAIRLINE)
             setPadding(u(28), 0, u(28), 0)
             setTextColor(Palette.TEXT)
             setHintTextColor(Palette.DIM)
@@ -369,7 +433,7 @@ class MainActivity : Activity(), RowActions, PlayerActions {
 
     private fun leave() {
         current.scroll = list.layoutManager?.onSaveInstanceState()
-        mini?.let { panel.visibility = View.GONE }
+        mini?.let { showPanel(false) }
     }
 
     private fun refresh(page: Page) {
@@ -398,7 +462,12 @@ class MainActivity : Activity(), RowActions, PlayerActions {
         searchBar.visibility = if (page === search || !wide && page.title == null) View.VISIBLE else View.GONE
         pageBar.visibility = if (page.title != null) View.VISIBLE else View.GONE
         pageTitle.text = page.title.orEmpty()
-        tabButtons.forEach { (p, button) -> button.setColorFilter(if (p === tab) Palette.ACCENT else Palette.DIM) }
+        tabButtons.forEach { (p, item) ->
+            val selected = p === tab
+            item.box.background = pressable(if (selected) Palette.ACCENT_SOFT else 0, u(if (wide) 16 else 22))
+            item.icon.setColorFilter(if (selected) Palette.ACCENT else Palette.DIM)
+            item.label?.setTextColor(if (selected) Palette.TEXT else Palette.DIM)
+        }
         adapter.rows = page.rows
         page.scroll?.let { list.layoutManager?.onRestoreInstanceState(it) } ?: list.scrollToPosition(0)
     }
@@ -833,6 +902,7 @@ class MainActivity : Activity(), RowActions, PlayerActions {
             while (true) {
                 delay(1_000)
                 panel.tick(player)
+                mini?.tick(player)
             }
         }
     }

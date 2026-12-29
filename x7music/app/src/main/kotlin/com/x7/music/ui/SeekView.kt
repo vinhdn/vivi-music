@@ -27,13 +27,13 @@ class SeekView(context: Context, private val u: Units, private val onSeek: (Floa
     override fun onDraw(canvas: Canvas) {
         val pad = u(14).toFloat()
         val middle = height / 2f
-        val half = u(4).toFloat()
+        val half = u(if (dragging) 5 else 3).toFloat()
         val x = pad + (width - 2 * pad) * fraction
-        paint.color = 0x40FFFFFF
+        paint.color = 0x38FFFFFF
         canvas.drawRoundRect(pad, middle - half, width - pad, middle + half, half, half, paint)
-        paint.color = Palette.ACCENT
+        paint.color = Palette.TEXT
         canvas.drawRoundRect(pad, middle - half, x, middle + half, half, half, paint)
-        canvas.drawCircle(x, middle, u(if (dragging) 14 else 10).toFloat(), paint)
+        canvas.drawCircle(x, middle, u(if (dragging) 13 else 9).toFloat(), paint)
     }
 
     @SuppressLint("ClickableViewAccessibility")

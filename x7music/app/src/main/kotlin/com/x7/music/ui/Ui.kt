@@ -2,15 +2,18 @@ package com.x7.music.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.text.TextUtils
+import android.util.SparseArray
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
 import android.widget.ImageView
 import android.widget.TextView
@@ -18,25 +21,29 @@ import coil3.dispose
 import coil3.load
 import coil3.request.error
 import coil3.request.placeholder
-import coil3.request.transformations
 import coil3.size.Precision
-import coil3.transform.RoundedCornersTransformation
+import com.x7.music.Perf
 import com.x7.music.R
 import com.x7.music.data.sized
 import kotlin.math.roundToInt
 
-/** Flat, opaque colours: every pixel is painted about once, which is what the car's weak GPU needs. */
+/** Deep OLED-neutral palette with 1px hairlines (NCT Flow style): crisp visual separation with zero GPU blur. */
 object Palette {
-    const val BACKGROUND = 0xFF0E0F12.toInt()
-    const val SURFACE = 0xFF17191E.toInt()
-    const val RAISED = 0xFF24272E.toInt()
-    const val PRESSED = 0xFF363B45.toInt()
-    const val TEXT = 0xFFF3F4F6.toInt()
-    const val DIM = 0xFFA3A8B3.toInt()
-    const val ACCENT = 0xFFFF6B5E.toInt()
+    const val BACKGROUND = 0xFF0B0B0C.toInt()
+    const val SURFACE = 0xFF1A1A1C.toInt()
+    const val RAISED = 0xFF262629.toInt()
+    const val PRESSED = 0xFF333338.toInt()
+    const val HAIRLINE = 0x18FFFFFF
+    const val TEXT = 0xFFF5F5F7.toInt()
+    const val DIM = 0xFF9EA0A8.toInt()
+    const val ACCENT = 0xFFF5613F.toInt()
+    const val ACCENT_SOFT = 0x24F5613F
 
-    /** Signs and words on [ACCENT]: dark ones are twice as easy to read there as white ones. */
-    const val ON_ACCENT = 0xFF1C0705.toInt()
+    /** Crisp white icons/text on warm vermilion [ACCENT]. */
+    const val ON_ACCENT = 0xFFFFFFFF.toInt()
+
+    /** Dark icons/text on bright [TEXT] surfaces (e.g. primary Play button, active chip). */
+    const val ON_LIGHT = 0xFF0B0B0C.toInt()
 
     /** Second lines on a tint, where grey would look dirty. */
     const val SOFT = 0xCCFFFFFF.toInt()
@@ -47,14 +54,31 @@ class Units(private val pxPerUnit: Float) {
     operator fun invoke(n: Int): Int = (n * pxPerUnit).roundToInt()
 }
 
-fun box(color: Int, radius: Int): Drawable = GradientDrawable().apply { setColor(color); cornerRadius = radius.toFloat() }
+fun box(color: Int, radius: Int, stroke: Int = 0): Drawable = GradientDrawable().apply {
+    setColor(color)
+    cornerRadius = radius.toFloat()
+    if (stroke != 0) setStroke(1, stroke)
+}
+
+fun gradientBox(
+    startColor: Int,
+    endColor: Int,
+    radius: Int,
+    orientation: GradientDrawable.Orientation = GradientDrawable.Orientation.TOP_BOTTOM,
+    stroke: Int = 0,
+): Drawable = GradientDrawable(orientation, intArrayOf(startColor, endColor)).apply {
+    cornerRadius = radius.toFloat()
+    if (stroke != 0) setStroke(1, stroke)
+}
 
 /** Changes at once when touched; no ripple to animate. */
-fun pressable(normal: Int, radius: Int): Drawable = StateListDrawable().apply {
-    addState(intArrayOf(android.R.attr.state_pressed), box(Palette.PRESSED, radius))
-    addState(intArrayOf(android.R.attr.state_focused), box(Palette.PRESSED, radius))
-    addState(intArrayOf(), if (normal == Color.TRANSPARENT) ColorDrawable(normal) else box(normal, radius))
+fun pressable(normal: Int, radius: Int, stroke: Int = 0): Drawable = StateListDrawable().apply {
+    addState(intArrayOf(android.R.attr.state_pressed), box(Palette.PRESSED, radius, stroke))
+    addState(intArrayOf(android.R.attr.state_focused), box(Palette.PRESSED, radius, stroke))
+    addState(intArrayOf(), if (normal == Color.TRANSPARENT && stroke == 0) ColorDrawable(normal) else box(normal, radius, stroke))
 }
+
+fun Context.hairline(): View = View(this).apply { setBackgroundColor(Palette.HAIRLINE) }
 
 fun Context.text(u: Units, size: Int, color: Int = Palette.TEXT, bold: Boolean = false, lines: Int = 1) = TextView(this).apply {
     setTextSize(TypedValue.COMPLEX_UNIT_PX, u(size).toFloat())
@@ -69,7 +93,13 @@ fun Context.text(u: Units, size: Int, color: Int = Palette.TEXT, bold: Boolean =
 fun Context.button(u: Units, icon: Int, label: Int, padding: Int, color: Int = Color.TRANSPARENT, onClick: (View) -> Unit) =
     ImageView(this).apply {
         setImageResource(icon)
-        setColorFilter(if (color == Palette.ACCENT) Palette.ON_ACCENT else Palette.TEXT)
+        setColorFilter(
+            when (color) {
+                Palette.ACCENT -> Palette.ON_ACCENT
+                Palette.TEXT -> Palette.ON_LIGHT
+                else -> Palette.TEXT
+            }
+        )
         contentDescription = context.getString(label)
         val p = u(padding)
         setPadding(p, p, p, p)
@@ -84,22 +114,40 @@ fun Context.pill(u: Units, label: Int, accent: Boolean = false, onClick: () -> U
     setText(label)
     gravity = Gravity.CENTER
     setPadding(u(28), 0, u(28), 0)
-    background = pressable(if (accent) Palette.ACCENT else Palette.RAISED, u(32))
+    background = pressable(if (accent) Palette.ACCENT else Palette.RAISED, u(32), if (accent) 0 else Palette.HAIRLINE)
     isFocusable = true
     setOnClickListener { onClick() }
 }
 
-/** The corners are cut into the small bitmap once, off the main thread, instead of clipped by the GPU on every frame. */
+private val roundOutlines = SparseArray<ViewOutlineProvider>()
+private val emptyCovers = SparseArray<Drawable>()
+
+private fun roundOutline(radius: Int): ViewOutlineProvider =
+    roundOutlines.get(radius) ?: object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            outline.setRoundRect(0, 0, view.width, view.height, radius.toFloat())
+        }
+    }.also { roundOutlines.put(radius, it) }
+
+private fun emptyCover(radius: Int): Drawable =
+    emptyCovers.get(radius) ?: box(Palette.RAISED, radius).also { emptyCovers.put(radius, it) }
+
+/** Clip with ViewOutlineProvider instead of a bitmap transformation so Coil keeps RGB_565 (half RAM & GPU upload). */
 fun ImageView.cover(url: String?, px: Int, radius: Int) {
+    val provider = roundOutline(radius)
+    if (outlineProvider !== provider) {
+        outlineProvider = provider
+        clipToOutline = radius > 0
+    }
+    if (scaleType != ImageView.ScaleType.CENTER_CROP) scaleType = ImageView.ScaleType.CENTER_CROP
     if (getTag(R.id.cover_url) == url && url != null) return
     setTag(R.id.cover_url, url)
-    val empty = box(Palette.RAISED, radius)
+    val empty = emptyCover(radius)
     load(url?.sized(px)) {
         size(px, px)
         precision(Precision.EXACT)
         placeholder(empty)
         error(empty)
-        transformations(RoundedCornersTransformation(radius.toFloat()))
     }
 }
 
@@ -116,6 +164,7 @@ fun ImageView.showLiked(liked: Boolean, dim: Int = Palette.DIM) {
 
 /** Answers the finger: the only thing in a list that moves by itself. */
 fun View.pop() {
+    if (!Perf.allowAnimations) return
     scaleX = 0.7f
     scaleY = 0.7f
     animate().scaleX(1f).scaleY(1f).setDuration(180).setInterpolator(DecelerateInterpolator(2f)).start()
@@ -125,6 +174,8 @@ fun View.pop() {
 fun ImageView.sign(icon: Int, radius: Int, padding: Int) {
     dispose()
     setTag(R.id.cover_url, null)
+    clipToOutline = false
+    scaleType = ImageView.ScaleType.FIT_CENTER
     setPadding(padding, padding, padding, padding)
     background = box(Palette.ACCENT, radius)
     setImageResource(icon)
