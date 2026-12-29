@@ -6,10 +6,15 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.x7.music.R
 
 interface PlayerActions {
@@ -20,73 +25,108 @@ interface PlayerActions {
     fun toggleShuffle()
     fun cycleRepeat()
     fun toggleLike()
-    fun openQueue()
 }
 
-/** The song playing with its buttons: always in view on the wide screen, opened from [MiniBar] in a narrow pane. */
+/**
+ * The song playing with its buttons, and what comes after it: always in view on the wide screen, opened from [MiniBar] in a
+ * narrow pane. It takes its colour from the cover.
+ */
 @SuppressLint("ViewConstructor")
 class PlayerPanel(
-    context: Context, private val u: Units, private val actions: PlayerActions, onClose: (() -> Unit)?,
+    context: Context, private val u: Units, private val actions: PlayerActions, rows: RowActions, private val onClose: (() -> Unit)?,
 ) : LinearLayout(context) {
+    private val wide = onClose == null
     private val cover = ImageView(context)
-    private val title = context.text(u, 28, bold = true, lines = 2).apply { gravity = Gravity.CENTER }
-    private val artist = context.text(u, 21, Palette.DIM).apply { gravity = Gravity.CENTER }
-    private val position = context.text(u, 18, Palette.DIM)
-    private val length = context.text(u, 18, Palette.DIM)
-    private val coverSize = if (onClose == null) 268 else 230
+    private val title = context.text(u, if (wide) 26 else 30, bold = true, lines = 2)
+    private val artist = context.text(u, 21, Palette.SOFT)
+    private val position = context.text(u, 18, Palette.SOFT)
+    private val length = context.text(u, 18, Palette.SOFT)
+    private val coverSize = if (wide) 176 else 232
     private var duration = 0L
     private val seek = SeekView(context, u) { actions.seekTo((it * duration).toLong()) }
-    private val play = context.button(u, R.drawable.ic_play, R.string.play, 26, Palette.ACCENT) { actions.togglePlay() }
-    private val like = context.button(u, R.drawable.ic_favorite_border, R.string.like, 20) { actions.toggleLike() }
+    private val play = context.button(u, R.drawable.ic_play, R.string.play, 24, Palette.ACCENT) { actions.togglePlay() }
+    private val like = context.button(u, R.drawable.ic_favorite_border, R.string.like, 16) { actions.toggleLike(); it.pop() }
     private val shuffle = context.button(u, R.drawable.ic_shuffle, R.string.shuffle, 20) { actions.toggleShuffle() }
     private val repeat = context.button(u, R.drawable.ic_repeat, R.string.repeat, 20) { actions.cycleRepeat() }
+    private val upNext = RowAdapter(u, rows, Palette.SOFT)
 
     init {
         orientation = VERTICAL
-        gravity = Gravity.CENTER
-        setBackgroundColor(Palette.SURFACE)
-        setPadding(u(24), u(12), u(24), u(12))
+        setBackgroundColor(Palette.RAISED)
         isClickable = true
-        val picture = LayoutParams(u(coverSize), u(coverSize))
-        if (onClose == null) addView(cover, picture) else addView(android.widget.FrameLayout(context).apply {
-            addView(cover, android.widget.FrameLayout.LayoutParams(u(coverSize), u(coverSize), Gravity.CENTER))
-            addView(context.button(u, R.drawable.ic_back, R.string.back, 20) { onClose() }, u(76), u(76))
-        }, MATCH_PARENT, u(coverSize))
-        addView(title, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(16) })
-        addView(artist, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(8) })
-        addView(seek, LayoutParams(MATCH_PARENT, u(48)).apply { topMargin = u(8) })
         addView(LinearLayout(context).apply {
-            setPadding(u(14), 0, u(14), 0)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(u(24), u(if (wide) 24 else 20), u(16), 0)
+            addView(cover, LayoutParams(u(coverSize), u(coverSize)))
+            addView(LinearLayout(context).apply {
+                orientation = VERTICAL
+                // The microphone floats over the right end of this row.
+                onClose?.let { close -> addView(context.button(u, R.drawable.ic_expand_more, R.string.close, 14) { close() }, LayoutParams(u(68), u(68)).apply { marginStart = -u(16) }) }
+                addView(title, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(4) })
+                addView(artist, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(8) })
+                addView(like, LayoutParams(u(64), u(64)).apply { topMargin = u(4); marginStart = -u(14) })
+            }, LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = u(24) })
+        }, MATCH_PARENT, WRAP_CONTENT)
+        addView(seek, LayoutParams(MATCH_PARENT, u(44)).apply { topMargin = u(6); marginStart = u(10); marginEnd = u(10) })
+        addView(LinearLayout(context).apply {
+            setPadding(u(24), 0, u(24), 0)
             addView(position, LayoutParams(0, WRAP_CONTENT, 1f))
             addView(length, WRAP_CONTENT, WRAP_CONTENT)
         }, MATCH_PARENT, WRAP_CONTENT)
         addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER
-            val side = LayoutParams(u(96), u(96))
-            addView(context.button(u, R.drawable.ic_skip_previous, R.string.previous, 20) { actions.previous() }, side)
-            addView(play, LayoutParams(u(96), u(96)).apply { marginStart = u(28); marginEnd = u(28) })
-            addView(context.button(u, R.drawable.ic_skip_next, R.string.next, 20) { actions.next() }, LayoutParams(u(96), u(96)))
-        }, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(4) })
-        addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER
-            for (b in listOf(like, shuffle, repeat, context.button(u, R.drawable.ic_queue_music, R.string.queue, 20) { actions.openQueue() })) {
-                addView(b, LayoutParams(u(76), u(76)).apply { marginStart = u(10); marginEnd = u(10) })
-            }
-        }, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(4) })
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(u(12), 0, u(12), 0)
+            val buttons = listOf(
+                shuffle to 76,
+                context.button(u, R.drawable.ic_skip_previous, R.string.previous, 16) { actions.previous() } to 88,
+                play to 92,
+                context.button(u, R.drawable.ic_skip_next, R.string.next, 16) { actions.next() } to 88,
+                repeat to 76,
+            )
+            for ((button, size) in buttons) addView(FrameLayout(context).apply {
+                addView(button, FrameLayout.LayoutParams(u(size), u(size), Gravity.CENTER))
+            }, LayoutParams(0, MATCH_PARENT, 1f))
+        }, MATCH_PARENT, u(100))
+        addView(context.text(u, 22, bold = true).apply {
+            setText(R.string.up_next)
+            setPadding(u(24), u(14), u(24), u(10))
+        }, MATCH_PARENT, WRAP_CONTENT)
+        addView(RecyclerView(context).apply {
+            layoutManager = LinearLayoutManager(context)
+            adapter = upNext
+            setHasFixedSize(true)
+            itemAnimator = null
+            overScrollMode = View.OVER_SCROLL_NEVER
+            clipToPadding = false
+            setPadding(u(8), 0, u(8), u(8))
+        }, LayoutParams(MATCH_PARENT, 0, 1f))
         seek.onDrag = { position.text = time((it * duration).toLong()) }
+    }
+
+    fun open() {
+        if (visibility == View.VISIBLE) return
+        visibility = View.VISIBLE
+        translationY = u(72).toFloat()
+        animate().translationY(0f).setDuration(200).setInterpolator(DecelerateInterpolator(2.5f)).start()
     }
 
     fun show(player: Player) {
         val meta = player.mediaMetadata
         title.text = meta.title ?: context.getString(R.string.nothing_playing)
         artist.text = meta.artist ?: ""
-        cover.cover(meta.artworkUri?.toString(), u(coverSize), u(16))
+        cover.cover(meta.artworkUri?.toString(), u(coverSize), u(18))
         play.showsPause(player)
-        shuffle.setColorFilter(if (player.shuffleModeEnabled) Palette.ACCENT else Palette.DIM)
+        shuffle.setColorFilter(if (player.shuffleModeEnabled) Palette.ACCENT else Palette.SOFT)
         repeat.setImageResource(if (player.repeatMode == Player.REPEAT_MODE_ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat)
-        repeat.setColorFilter(if (player.repeatMode != Player.REPEAT_MODE_OFF) Palette.ACCENT else Palette.DIM)
+        repeat.setColorFilter(if (player.repeatMode != Player.REPEAT_MODE_OFF) Palette.ACCENT else Palette.SOFT)
         tick(player)
     }
+
+    fun showNext(rows: List<Row>) { upNext.rows = rows }
+
+    fun playingChanged() = upNext.playingChanged()
+
+    fun showTint(color: Int) = setBackgroundColor(color)
 
     fun tick(player: Player) {
         duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
@@ -97,23 +137,20 @@ class PlayerPanel(
         seek.setFraction(if (duration > 0) player.currentPosition.toFloat() / duration else 0f)
     }
 
-    fun showLiked(liked: Boolean) {
-        like.setImageResource(if (liked) R.drawable.ic_favorite else R.drawable.ic_favorite_border)
-        like.setColorFilter(if (liked) Palette.ACCENT else Palette.DIM)
-    }
+    fun showLiked(liked: Boolean) = like.showLiked(liked, Palette.SOFT)
 }
 
 @SuppressLint("ViewConstructor")
 class MiniBar(context: Context, private val u: Units, actions: PlayerActions, onOpen: () -> Unit) : LinearLayout(context) {
     private val cover = ImageView(context)
-    private val title = context.text(u, 22)
-    private val artist = context.text(u, 18, Palette.DIM)
+    private val title = context.text(u, 22, bold = true)
+    private val artist = context.text(u, 18, Palette.SOFT)
     private val play = context.button(u, R.drawable.ic_play, R.string.play, 18) { actions.togglePlay() }
 
     init {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(u(16), 0, u(8), 0)
-        background = pressable(Palette.SURFACE, 0)
+        background = pressable(Palette.RAISED, 0)
         addView(cover, LayoutParams(u(68), u(68)))
         addView(LinearLayout(context).apply {
             orientation = VERTICAL
@@ -130,9 +167,11 @@ class MiniBar(context: Context, private val u: Units, actions: PlayerActions, on
         visibility = if (player.mediaItemCount == 0) View.GONE else View.VISIBLE
         title.text = player.mediaMetadata.title ?: ""
         artist.text = player.mediaMetadata.artist ?: ""
-        cover.cover(player.mediaMetadata.artworkUri?.toString(), u(68), u(8))
+        cover.cover(player.mediaMetadata.artworkUri?.toString(), u(68), u(10))
         play.showsPause(player)
     }
+
+    fun showTint(color: Int) { background = pressable(color, 0) }
 }
 
 private fun ImageView.showsPause(player: Player) {
@@ -141,6 +180,6 @@ private fun ImageView.showsPause(player: Player) {
     contentDescription = context.getString(if (playing) R.string.pause else R.string.play)
 }
 
-private fun android.widget.TextView.setTextIfNew(value: String) {
+private fun TextView.setTextIfNew(value: String) {
     if (!android.text.TextUtils.equals(text, value)) text = value
 }

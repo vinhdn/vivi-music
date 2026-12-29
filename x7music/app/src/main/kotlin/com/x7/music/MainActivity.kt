@@ -44,6 +44,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.x7.music.data.Account
 import com.x7.music.data.Card
 import com.x7.music.data.Catalog
 import com.x7.music.data.Library
@@ -61,10 +62,12 @@ import com.x7.music.ui.PlayerPanel
 import com.x7.music.ui.Row
 import com.x7.music.ui.RowActions
 import com.x7.music.ui.RowAdapter
+import com.x7.music.ui.Tint
 import com.x7.music.ui.Units
 import com.x7.music.ui.VoiceOverlay
 import com.x7.music.ui.box
 import com.x7.music.ui.button
+import com.x7.music.ui.cover
 import com.x7.music.ui.pressable
 import com.x7.music.ui.text
 import kotlinx.coroutines.CancellationException
@@ -96,7 +99,6 @@ class MainActivity : Activity(), RowActions, PlayerActions {
     private val library = Page(null) { page -> loadLibrary(page) }
     private val opened = ArrayDeque<Page>()
     private var tab = home
-    private var queue: Page? = null
     private val current: Page get() = opened.lastOrNull() ?: tab
 
     private lateinit var u: Units
@@ -108,6 +110,8 @@ class MainActivity : Activity(), RowActions, PlayerActions {
     private lateinit var pageBar: View
     private lateinit var pageTitle: TextView
     private lateinit var panel: PlayerPanel
+    private lateinit var avatar: ImageView
+    private lateinit var clear: View
     private var mini: MiniBar? = null
     private var wide = true
     private var tabButtons: Map<Page, ImageView> = emptyMap()
@@ -120,7 +124,6 @@ class MainActivity : Activity(), RowActions, PlayerActions {
     private var playHeard = true
     private var ticker: Job? = null
     private var typing: Job? = null
-    private var liked = false
     private var visible = false
     override var playingId: String? = null
 
@@ -131,6 +134,13 @@ class MainActivity : Activity(), RowActions, PlayerActions {
         select(home)
         connect()
         if (savedInstanceState == null) handle(intent)
+        scope.launch {
+            likedIds = withContext(Dispatchers.IO) { Library.get(this@MainActivity).likedIds() }
+            likesChanged()
+            // The page and the first song come before the account.
+            delay(8_000)
+            sync(now = false)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -145,7 +155,8 @@ class MainActivity : Activity(), RowActions, PlayerActions {
         build()
         render(current)
         showPlayer()
-        panel.showLiked(liked)
+        panel.showLiked(playingId?.let(::isLiked) == true)
+        controller?.let(::showNext)
     }
 
     override fun onStart() {
@@ -193,10 +204,14 @@ class MainActivity : Activity(), RowActions, PlayerActions {
 
         adapter = RowAdapter(u, this)
         list = RecyclerView(this).apply {
-            layoutManager = GridLayoutManager(context, if (wide) 2 else 1).apply {
+            layoutManager = GridLayoutManager(context, SPANS).apply {
                 spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
                     override fun getSpanSize(position: Int) =
-                        if (this@MainActivity.adapter.getItemViewType(position) == RowAdapter.SONG) 1 else spanCount
+                        when (this@MainActivity.adapter.getItemViewType(position)) {
+                            RowAdapter.SONG -> if (wide) SPANS / 2 else SPANS
+                            RowAdapter.TILE -> if (wide) SPANS / 3 else SPANS / 2
+                            else -> SPANS
+                        }
                 }
             }
             adapter = this@MainActivity.adapter
@@ -207,7 +222,7 @@ class MainActivity : Activity(), RowActions, PlayerActions {
             setPadding(u(8), 0, u(8), u(16))
             recycledViewPool.setMaxRecycledViews(RowAdapter.SONG, 20)
         }
-        panel = PlayerPanel(this, u, this, onClose = if (wide) null else ({ panel.visibility = View.GONE }))
+        panel = PlayerPanel(this, u, this, this, onClose = if (wide) null else ({ panel.visibility = View.GONE }))
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -222,7 +237,7 @@ class MainActivity : Activity(), RowActions, PlayerActions {
             addView(panel, u(500), MATCH_PARENT)
         } else LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            mini = MiniBar(context, u, this@MainActivity) { panel.visibility = View.VISIBLE }
+            mini = MiniBar(context, u, this@MainActivity) { panel.open() }
             addView(FrameLayout(context).apply {
                 addView(LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
@@ -245,11 +260,12 @@ class MainActivity : Activity(), RowActions, PlayerActions {
             })
         }
         setContentView(root)
+        showAccount()
     }
 
     private fun navigation(vertical: Boolean) = LinearLayout(this).apply {
         orientation = if (vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER
+        gravity = if (vertical) Gravity.CENTER_HORIZONTAL else Gravity.CENTER
         setBackgroundColor(Palette.SURFACE)
         fun params() = if (vertical) {
             LinearLayout.LayoutParams(u(92), u(92)).apply { topMargin = u(12); bottomMargin = u(12) }
@@ -263,15 +279,21 @@ class MainActivity : Activity(), RowActions, PlayerActions {
             search to tabButton(search, R.drawable.ic_search, R.string.search),
             library to tabButton(library, R.drawable.ic_library, R.string.library),
         )
-        if (vertical) addView(micButton(24), params())
+        if (vertical) {
+            addView(micButton(24), params())
+            addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
+            addView(avatar(), LinearLayout.LayoutParams(u(64), u(64)).apply { bottomMargin = u(24) })
+        }
     }
 
     private fun micButton(padding: Int) =
         button(u, R.drawable.ic_mic, R.string.voice, padding, Palette.ACCENT) { startVoice(play = true) }
 
+    private fun avatar() = button(u, R.drawable.ic_account, R.string.account, 12) { openAccount() }.also { avatar = it }
+
     private fun searchBar(): View = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(u(20), u(12), u(if (wide) 20 else MIC_ROOM), u(8))
+        setPadding(u(if (wide) 20 else 12), u(12), u(if (wide) 20 else MIC_ROOM), u(8))
         val old = if (::searchField.isInitialized) searchField.text.toString() else ""
         searchField = EditText(context).apply {
             background = box(Palette.RAISED, u(34))
@@ -289,14 +311,20 @@ class MainActivity : Activity(), RowActions, PlayerActions {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: Editable) { if (hasFocus()) suggest(s.toString()) }
+                override fun afterTextChanged(s: Editable) {
+                    clear.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE
+                    if (hasFocus()) suggest(s.toString())
+                }
             })
         }
+        if (!wide) addView(avatar(), LinearLayout.LayoutParams(u(64), u(64)).apply { marginEnd = u(8) })
         addView(searchField, LinearLayout.LayoutParams(0, u(68), 1f))
-        addView(button(u, R.drawable.ic_close, R.string.clear, 20) {
+        clear = button(u, R.drawable.ic_close, R.string.clear, 20) {
             searchField.setText("")
             focusSearch()
-        }, LinearLayout.LayoutParams(u(72), u(72)).apply { marginStart = u(8) })
+        }
+        clear.visibility = if (old.isEmpty()) View.GONE else View.VISIBLE
+        addView(clear, LinearLayout.LayoutParams(u(72), u(72)).apply { marginStart = u(8) })
         searchBar = this
     }
 
@@ -334,7 +362,8 @@ class MainActivity : Activity(), RowActions, PlayerActions {
     }
 
     private fun back() {
-        opened.removeLastOrNull()?.let { it.job?.cancel(); if (it === queue) queue = null }
+        opened.removeLastOrNull()?.let { it.job?.cancel() }
+        if (current === library) refresh(library)
         render(current)
     }
 
@@ -379,14 +408,18 @@ class MainActivity : Activity(), RowActions, PlayerActions {
     private suspend fun loadHome(page: Page) {
         if (page.rows.isEmpty()) {
             val cached = Catalog.cachedHome(this)
-            page.show(if (cached == null) hint(R.string.loading) else mix(Recommender.cachedMix(this)) + shelves(cached))
+            page.show(
+                if (cached == null) listOf(Row.Skeleton, Row.Skeleton)
+                else homeRows(Recommender.cachedPersonal(this), withContext(Dispatchers.IO) { Library.get(this@MainActivity).recent(QUICK) }, cached)
+            )
         }
         val fresh = coroutineScope {
-            val mix = async { Recommender.mix(this@MainActivity) }
-            val shelves = shelves(Catalog.home(this@MainActivity))
-            mix(mix.await()) + shelves
+            val personal = async { Recommender.personal(this@MainActivity) }
+            val shelves = Catalog.home(this@MainActivity)
+            val made = personal.await()
+            homeAge = if (made.mix.isNotEmpty()) HOME_LIFE else HOME_LIFE_WITHOUT_MIX
+            homeRows(made, withContext(Dispatchers.IO) { Library.get(this@MainActivity).recent(QUICK) }, shelves)
         }
-        homeAge = if (fresh.any { it is Row.Strip && it.onSong != null }) HOME_LIFE else HOME_LIFE_WITHOUT_MIX
         homeLoaded = SystemClock.elapsedRealtime()
         // Not under the driver's finger: a page that was scrolled keeps what it shows until it is opened again.
         val touched = current === page && list.canScrollVertically(-1)
@@ -397,60 +430,216 @@ class MainActivity : Activity(), RowActions, PlayerActions {
     private var homeAge = 0L
     private fun homeIsOld() = homeLoaded > 0 && SystemClock.elapsedRealtime() - homeLoaded > homeAge
 
-    private fun mix(songs: List<Song>): List<Row> =
-        if (songs.isEmpty()) emptyList()
-        else listOf(Row.Title(getString(R.string.for_you)), Row.Strip(songs.map { it.toCard() }) { play(songs, it) })
-
-    private suspend fun loadLibrary(page: Page) {
-        val (likes, recent) = withContext(Dispatchers.IO) {
-            Library.get(this@MainActivity).let { it.liked() to it.recent() }
-        }
+    /** What is the driver's own first, and what YouTube offers everyone after it. */
+    private fun homeRows(personal: Recommender.Personal?, recent: List<Song>, shelves: List<Shelf>): List<Row> {
         val rows = ArrayList<Row>()
-        if (likes.isNotEmpty()) {
-            rows += Row.Title(getString(R.string.liked))
-            rows += playButtons(likes)
-            rows += lines(likes)
+        personal?.mix?.takeIf { it.isNotEmpty() }?.let { mix ->
+            rows += Row.Hero(mix, play = { play(mix, 0) }, open = { openMix(mix) })
         }
-        if (recent.isNotEmpty()) {
-            rows += Row.Title(getString(R.string.recent))
-            rows += lines(recent)
+        if (recent.isNotEmpty() || likedIds.isNotEmpty()) {
+            rows += Row.Title(getString(R.string.listen_again))
+            if (likedIds.isNotEmpty()) {
+                rows += Row.Tile(Card(Card.Kind.PLAYLIST, "", getString(R.string.liked_songs), "", null), R.drawable.ic_favorite) { openLiked() }
+            }
+            rows += recent.take(QUICK - rows.count { it is Row.Tile }).map { song -> Row.Tile(song.toCard()) { play(listOf(song), 0) } }
         }
-        page.show(rows.ifEmpty { hint(R.string.library_empty) })
+        for (because in personal?.because.orEmpty()) rows += songShelf(getString(R.string.because, because.seed.title), because.songs)
+        personal?.artists?.takeIf { it.isNotEmpty() }?.let { rows += Row.Title(getString(R.string.your_artists)); rows += Row.Strip(it) }
+        personal?.kids?.takeIf { it.isNotEmpty() }?.let { rows += songShelf(getString(R.string.for_kids), it) }
+        return rows + shelves(shelves)
     }
 
-    private fun shelves(shelves: List<Shelf>): List<Row> =
-        shelves.filter { it.cards.isNotEmpty() }.flatMap { listOf(Row.Title(it.title), Row.Strip(it.cards)) }
+    /** Songs side by side that go on with the next one. */
+    private fun songShelf(title: String, songs: List<Song>) =
+        listOf(Row.Title(title), Row.Strip(songs.map { it.toCard() }) { play(songs, it) })
+
+    private fun openMix(mix: List<Song>) = open(Page(getString(R.string.for_you)) { page -> page.show(playButtons(mix) + lines(mix)) })
+
+    private fun openLiked() = open(Page(getString(R.string.liked_songs)) { page ->
+        val songs = withContext(Dispatchers.IO) { Library.get(this@MainActivity).liked() }
+        page.show(playButtons(songs) + lines(songs))
+    })
+
+    private var libraryPart = 0
+
+    private suspend fun loadLibrary(page: Page) {
+        val part = libraryPart
+        val rows = ArrayList<Row>()
+        rows += Row.Chips(listOf(R.string.songs, R.string.artists, R.string.albums, R.string.playlists, R.string.recent), part) {
+            libraryPart = it
+            page.scroll = null
+            refresh(page)
+        }
+        val library = Library.get(this)
+        suspend fun <T> read(work: Library.() -> T): T = withContext(Dispatchers.IO) { library.work() }
+        when (part) {
+            0 -> read { liked() }.let { songs ->
+                if (songs.isEmpty()) rows += Row.Message(getString(R.string.liked_empty)) else rows += playButtons(songs) + lines(songs)
+            }
+            1, 2, 3 -> {
+                val kind = listOf(Card.Kind.ARTIST, Card.Kind.ALBUM, Card.Kind.PLAYLIST)[part - 1]
+                val cards = read { saved(kind) }
+                if (cards.isEmpty()) rows += savedEmpty(kind) else rows += cards.map { card -> Row.Tile(card) { openCard(card) } }
+            }
+            else -> {
+                val here = read { recent() }
+                val elsewhere = withContext(Dispatchers.IO) { Account.history(this@MainActivity).second }
+                if (here.isEmpty() && elsewhere.isEmpty()) rows += Row.Message(getString(R.string.recent_empty))
+                if (here.isNotEmpty()) { rows += Row.Title(getString(R.string.on_this_car)); rows += lines(here) }
+                if (elsewhere.isNotEmpty()) { rows += Row.Title(getString(R.string.on_account)); rows += lines(elsewhere) }
+            }
+        }
+        page.show(rows)
+    }
+
+    private fun savedEmpty(kind: Card.Kind): Row {
+        val text = getString(when (kind) {
+            Card.Kind.ARTIST -> R.string.artists_empty
+            Card.Kind.ALBUM -> R.string.albums_empty
+            else -> R.string.playlists_empty
+        })
+        return if (Account.signedIn) Row.Message(text) else Row.Message(text, R.string.sign_in) { signIn() }
+    }
 
     /** Songs that play one after the other. */
     private fun lines(songs: List<Song>) = songs.mapIndexed { i, song -> Row.SongLine(song) { play(songs, i) } }
 
-    private fun playButtons(songs: List<Song>) =
-        Row.Actions(play = { play(songs, 0) }, shuffle = { play(songs.shuffled(), 0) })
+    private fun playButtons(songs: List<Song>): List<Row> =
+        if (songs.isEmpty()) emptyList() else listOf(Row.Actions(play = { play(songs, 0) }, shuffle = { play(songs.shuffled(), 0) }))
+
+    // region Account
+
+    private val account = Page("") { page -> loadAccount(page, now = false) }
+
+    private fun openAccount() {
+        if (current !== account) open(account)
+    }
+
+    private suspend fun loadAccount(page: Page, now: Boolean) {
+        if (!Account.signedIn) return page.show(listOf(Row.Message(getString(R.string.account_why), R.string.sign_in) { signIn() }))
+        suspend fun show(state: String) {
+            val (likes, playlists) = withContext(Dispatchers.IO) { Library.get(this@MainActivity).let { it.liked().size to it.saved(Card.Kind.PLAYLIST) } }
+            val rows = ArrayList<Row>()
+            rows += Row.Header(Card(Card.Kind.ARTIST, "", Account.name, state.ifEmpty { Account.email }, Account.photo), listOf(
+                Row.Header.Button(R.string.sync, accent = true) {
+                    page.job?.cancel()
+                    page.job = scope.launch { loadAccount(page, now = true) }
+                },
+                Row.Header.Button(R.string.sign_out, onClick = ::signOut),
+            ))
+            rows += Row.Tile(Card(Card.Kind.PLAYLIST, "", getString(R.string.liked_count, likes), "", null), R.drawable.ic_favorite) { openLiked() }
+            rows += Row.Tile(Card(Card.Kind.PLAYLIST, "", getString(R.string.recent), "", null), R.drawable.ic_history) {
+                libraryPart = 4
+                select(library)
+            }
+            if (playlists.isNotEmpty()) rows += Row.Title(getString(R.string.playlists))
+            rows += playlists.map { card -> Row.Tile(card) { openCard(card) } }
+            page.show(rows)
+        }
+        show(if (now) getString(R.string.syncing) else "")
+        if (now) show(if (sync(now = true)) getString(R.string.synced) else getString(R.string.sync_failed))
+    }
+
+    /** False when the account could not be read. */
+    private suspend fun sync(now: Boolean): Boolean = try {
+        if (Account.sync(this, now)) {
+            likedIds = withContext(Dispatchers.IO) { Library.get(this@MainActivity).likedIds() }
+            withContext(Dispatchers.IO) { Recommender.forget(this@MainActivity) }
+            likesChanged()
+            home.rows.let { if (it.none { row -> row is Row.Hero } || now) refresh(home) }
+            if (current === library) refresh(library)
+        }
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "sync failed")
+        false
+    }
+
+    private fun signIn() = startActivityForResult(Intent(this, LoginActivity::class.java), SIGN_IN)
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val cookie = data?.getStringExtra(LoginActivity.COOKIE)
+        if (requestCode != SIGN_IN || resultCode != RESULT_OK || cookie == null) return
+        openAccount()
+        account.job?.cancel()
+        account.job = scope.launch {
+            account.show(hint(R.string.signing_in))
+            if (Account.signIn(cookie, data.getStringExtra(LoginActivity.DATA_SYNC_ID), data.getStringExtra(LoginActivity.VISITOR_DATA))) {
+                showAccount()
+                loadAccount(account, now = true)
+            } else {
+                account.show(listOf(Row.Message(getString(R.string.sign_in_failed), R.string.retry) { signIn() }))
+            }
+        }
+    }
+
+    private fun signOut() {
+        account.job?.cancel()
+        scope.launch {
+            Account.signOut(this@MainActivity)
+            likedIds = withContext(Dispatchers.IO) { Library.get(this@MainActivity).likedIds() }
+            likesChanged()
+            showAccount()
+            refresh(account)
+            home.rows = emptyList()
+            refresh(home)
+        }
+    }
+
+    private fun showAccount() {
+        if (Account.signedIn && Account.photo != null) {
+            avatar.clearColorFilter()
+            avatar.setPadding(u(6), u(6), u(6), u(6))
+            avatar.cover(Account.photo, u(52), u(26))
+        } else {
+            avatar.setTag(R.id.cover_url, null)
+            avatar.setPadding(u(12), u(12), u(12), u(12))
+            avatar.setImageResource(R.drawable.ic_account)
+            avatar.setColorFilter(if (Account.signedIn) Palette.ACCENT else Palette.DIM)
+        }
+    }
+
+    // endregion
+
+    private fun shelves(shelves: List<Shelf>): List<Row> =
+        shelves.filter { it.cards.isNotEmpty() }.flatMap { listOf(Row.Title(it.title), Row.Strip(it.cards)) }
 
     override fun openCard(card: Card) {
         if (card.kind == Card.Kind.SONG) play(listOf(card.toSong()), 0) else openPage(card, playIt = false)
     }
 
-    private fun openPage(card: Card, playIt: Boolean) = open(Page(card.title) { page ->
-        page.show(hint(R.string.loading))
+    private fun openPage(card: Card, playIt: Boolean) = open(Page("") { page ->
+        page.show(listOf(Row.Header(card, emptyList())) + hint(R.string.loading))
+        val saved = withContext(Dispatchers.IO) { Library.get(this@MainActivity).isSaved(card) }
         val found = Catalog.open(card)
+        val shown = card.copy(title = found.title, subtitle = found.subtitle, thumbnail = card.thumbnail ?: found.thumbnail)
         val rows = ArrayList<Row>()
-        if (found.songs.isNotEmpty()) {
-            rows += playButtons(found.songs)
-            rows += lines(found.songs)
-            if (playIt) play(found.songs, 0)
+        rows += Row.Header(shown, if (found.songs.isEmpty()) emptyList() else listOf(
+            Row.Header.Button(R.string.play_all, accent = true) { play(found.songs, 0) },
+            Row.Header.Button(R.string.shuffle) { play(found.songs.shuffled(), 0) },
+        ), saved) { save ->
+            scope.launch {
+                withContext(Dispatchers.IO) { Library.get(this@MainActivity).setSaved(shown, save) }
+                withContext(Dispatchers.IO) { Account.save(shown, found.playlistId, found.channelId, save) }
+            }
         }
+        rows += lines(found.songs)
+        if (playIt && found.songs.isNotEmpty()) play(found.songs, 0)
         rows += shelves(found.shelves)
-        page.show(rows.ifEmpty { hint(R.string.nothing_found) })
+        if (rows.size == 1) rows += hint(R.string.nothing_found)
+        page.show(rows)
     })
 
     override fun songMenu(song: Song) {
-        val items = arrayOf(getString(R.string.play_next), getString(R.string.add_to_queue), getString(R.string.like))
+        val items = arrayOf(getString(R.string.play_next), getString(R.string.add_to_queue), getString(if (isLiked(song.id)) R.string.unlike else R.string.like))
         AlertDialog.Builder(this).setTitle(song.title).setItems(items) { _, which ->
             when (which) {
                 0 -> withController { it.addMediaItem(minOf(it.currentMediaItemIndex + 1, it.mediaItemCount), song.toMediaItem()) }
                 1 -> withController { it.addMediaItem(song.toMediaItem()) }
-                else -> setLiked(song, true)
+                else -> setLiked(song, !isLiked(song.id))
             }
         }.show()
     }
@@ -610,6 +799,7 @@ class MainActivity : Activity(), RowActions, PlayerActions {
             controller = connected
             connected.addListener(playerListener)
             showPlayer()
+            showNext(connected)
             waiting.toList().also { waiting.clear() }.forEach { it(connected) }
         }, mainExecutor)
     }
@@ -621,7 +811,7 @@ class MainActivity : Activity(), RowActions, PlayerActions {
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             showPlayer()
-            if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) queue?.let(::refresh)
+            if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) showNext(player)
         }
     }
 
@@ -633,8 +823,10 @@ class MainActivity : Activity(), RowActions, PlayerActions {
         val song = player.currentMediaItem?.toSong()
         if (song?.id != playingId) {
             playingId = song?.id
-            adapter.playingChanged()
-            showLiked(song)
+            likesChanged()
+        }
+        tint(player.mediaMetadata.artworkUri?.toString()) { color ->
+            if (song?.id == playingId) { panel.showTint(color); mini?.showTint(color) }
         }
         ticker?.cancel()
         if (player.isPlaying) ticker = scope.launch {
@@ -645,28 +837,40 @@ class MainActivity : Activity(), RowActions, PlayerActions {
         }
     }
 
-    private fun showLiked(song: Song?) {
-        liked = false
-        panel.showLiked(false)
-        if (song == null) return
+    private var likedIds: Set<String> = emptySet()
+    override fun isLiked(id: String) = id in likedIds
+
+    private fun likesChanged() {
+        panel.showLiked(playingId?.let(::isLiked) == true)
+        adapter.playingChanged()
+        panel.playingChanged()
+    }
+
+    override fun setLiked(song: Song, value: Boolean) {
+        likedIds = if (value) likedIds + song.id else likedIds - song.id
+        likesChanged()
         scope.launch {
-            val found = withContext(Dispatchers.IO) { Library.get(this@MainActivity).isLiked(song.id) }
-            if (playingId == song.id) {
-                liked = found
-                panel.showLiked(found)
-            }
+            withContext(Dispatchers.IO) { Library.get(this@MainActivity).setLiked(song, value) }
+            Account.like(this@MainActivity, song, value)
         }
     }
 
-    private fun setLiked(song: Song, value: Boolean) {
-        if (song.id == playingId) {
-            liked = value
-            panel.showLiked(value)
+    override fun tint(url: String?, found: (Int) -> Unit) {
+        Tint.cached(url)?.let(found) ?: scope.launch { found(Tint.of(this@MainActivity, url)) }
+    }
+
+    /** The songs after this one, in the order they will play. */
+    private fun showNext(player: Player) {
+        val rows = ArrayList<Row>()
+        var index = player.currentMediaItemIndex
+        val timeline = player.currentTimeline
+        while (rows.size < NEXT_SHOWN && !timeline.isEmpty) {
+            index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
+            if (index == C.INDEX_UNSET) break
+            val i = index
+            rows += Row.SongLine(player.getMediaItemAt(i).toSong()) { withController { it.seekToDefaultPosition(i); Util.handlePlayButtonAction(it) } }
         }
-        scope.launch {
-            withContext(Dispatchers.IO) { Library.get(this@MainActivity).setLiked(song, value) }
-            if (current === library) refresh(library)
-        }
+        panel.showNext(rows.ifEmpty { if (player.mediaItemCount == 0) emptyList() else hint(R.string.up_next_soon) })
     }
 
     private fun play(songs: List<Song>, index: Int) = withController {
@@ -681,7 +885,7 @@ class MainActivity : Activity(), RowActions, PlayerActions {
     override fun seekTo(ms: Long) = withController { it.seekTo(ms) }
     override fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
     override fun toggleLike() {
-        controller?.currentMediaItem?.let { setLiked(it.toSong(), !liked) }
+        controller?.currentMediaItem?.let { setLiked(it.toSong(), !isLiked(it.mediaId)) }
     }
 
     override fun cycleRepeat() = withController {
@@ -690,23 +894,6 @@ class MainActivity : Activity(), RowActions, PlayerActions {
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
         }
-    }
-
-    override fun openQueue() {
-        if (queue != null) return
-        val page = Page(getString(R.string.queue)) { page ->
-            val player = controller
-            val rows = (0 until (player?.mediaItemCount ?: 0)).map { i ->
-                val song = player!!.getMediaItemAt(i).toSong()
-                Row.SongLine(song) { player.seekToDefaultPosition(i); Util.handlePlayButtonAction(player) }
-            }
-            val scroll = if (page.rows.isNotEmpty()) list.layoutManager?.onSaveInstanceState() else null
-            page.show(rows.ifEmpty { hint(R.string.queue_empty) })
-            if (current === page) scroll?.let { list.layoutManager?.onRestoreInstanceState(it) }
-                ?: list.scrollToPosition(player?.currentMediaItemIndex ?: 0)
-        }
-        open(page)
-        queue = page
     }
 
     // endregion
@@ -725,6 +912,10 @@ class MainActivity : Activity(), RowActions, PlayerActions {
 
         private const val MIC_ROOM = 104
         private const val TOP_SONGS = 6
+        private const val SPANS = 6
+        private const val QUICK = 6
+        private const val NEXT_SHOWN = 30
+        private const val SIGN_IN = 7
         private const val HOME_LIFE = 6 * 60 * 60 * 1000L
         private const val HOME_LIFE_WITHOUT_MIX = 20 * 60 * 1000L
 

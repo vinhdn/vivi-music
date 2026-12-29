@@ -43,20 +43,12 @@ object Catalog {
             page = YouTube.home(continuation = next).getOrNull() ?: break
         }
         if (shelves.isNotEmpty()) {
-            runCatching {
-                val file = homeFile(context)
-                val out = file.startWrite()
-                try {
-                    out.write(json.encodeToString(Home.serializer(), Home(shelves)).toByteArray())
-                    file.finishWrite(out)
-                } catch (e: Exception) {
-                    file.failWrite(out)
-                    throw e
-                }
-            }
+            runCatching { homeFile(context).write(json.encodeToString(Home.serializer(), Home(shelves))) }
         }
         shelves
     }
+
+    fun forgetHome(context: Context) = homeFile(context).delete()
 
     private fun homeFile(context: Context) = AtomicFile(File(context.filesDir, "home.json"))
 
@@ -104,20 +96,30 @@ object Catalog {
         YouTube.searchSuggestions(query).getOrNull()?.queries.orEmpty()
     }
 
-    class Page(val title: String, val subtitle: String, val songs: List<Song>, val shelves: List<Shelf>)
+    /** [playlistId] and [channelId] are what the account needs to keep it. */
+    class Page(
+        val title: String, val subtitle: String, val thumbnail: String?, val songs: List<Song>, val shelves: List<Shelf>,
+        val playlistId: String? = null, val channelId: String? = null,
+    )
+
+    suspend fun artist(name: String): Card? = withContext(Dispatchers.IO) {
+        YouTube.search(name, YouTube.SearchFilter.FILTER_ARTIST).getOrNull()?.items.orEmpty().map { it.toCard() }
+            .firstOrNull { it.kind == Card.Kind.ARTIST && VideoSubstitute.normalize(it.title) == VideoSubstitute.normalize(name) }
+    }
 
     suspend fun open(card: Card): Page = withContext(Dispatchers.IO) {
         guest()
         when (card.kind) {
             Card.Kind.ALBUM -> YouTube.album(card.id).getOrThrow().let { p ->
-                Page(p.album.title, p.album.artists.orEmpty().joinToString(", ") { it.name }, p.songs.map { it.toSong() }, emptyList())
+                Page(p.album.title, p.album.artists.orEmpty().joinToString(", ") { it.name }, p.album.thumbnail, p.songs.map { it.toSong() }, emptyList(), playlistId = p.album.playlistId)
             }
             Card.Kind.ARTIST -> YouTube.artist(card.id).getOrThrow().let { p ->
                 val songs = p.sections.firstOrNull { s -> s.items.any { it is SongItem } }
                 Page(
-                    p.artist.title, p.subscriberCountText.orEmpty(),
+                    p.artist.title, p.subscriberCountText.orEmpty(), p.artist.thumbnail,
                     songs?.items.orEmpty().filterIsInstance<SongItem>().map { it.toSong() },
                     p.sections.filter { it !== songs }.map { s -> Shelf(if (s.title == YouTubeConstants.DEFAULT_TOP_RESULT) "Kết quả hàng đầu" else s.title, s.items.map { it.toCard() }.distinctBy { it.id }) },
+                    channelId = p.artist.channelId ?: p.artist.id,
                 )
             }
             else -> YouTube.playlist(card.id).getOrThrow().let { p ->
@@ -128,7 +130,7 @@ object Catalog {
                     more.songs.mapTo(songs) { it.toSong() }
                     next = more.continuation.takeIf { more.songs.isNotEmpty() }
                 }
-                Page(p.playlist.title, p.playlist.author?.name.orEmpty(), songs.distinctBy { it.id }, emptyList())
+                Page(p.playlist.title, p.playlist.author?.name.orEmpty(), p.playlist.thumbnail, songs.distinctBy { it.id }, emptyList(), playlistId = p.playlist.id)
             }
         }
     }

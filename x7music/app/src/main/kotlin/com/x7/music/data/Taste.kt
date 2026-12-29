@@ -36,6 +36,9 @@ class Taste(
     /** Songs enjoyed, the most enjoyed first. */
     val favourites: List<Song>
 
+    /** Names as they are written on the songs, the most enjoyed first. */
+    val favouriteArtists: List<String>
+
     init {
         val known = LinkedHashMap<String, Song>()
         for (listen in listens) {
@@ -58,6 +61,10 @@ class Taste(
             for (artist in song.artists()) artists.getOrPut(artist, ::Counts).good += 1.5
         }
         favourites = known.values.filter { songs.getValue(it.id) > 0.25 }.sortedByDescending { songs.getValue(it.id) }
+        favouriteArtists = known.values.flatMap { it.artist.split(separators) }.map { it.trim() }.filter { it.isNotEmpty() }
+            .distinctBy(::normalize).map { it to (artists[normalize(it)] ?: Counts()) }
+            .filter { (_, counts) -> counts.good - counts.bad > 0.75 }.sortedByDescending { (_, counts) -> counts.good - counts.bad }
+            .map { it.first }
     }
 
     class Source(val songs: List<Song>, val weight: Double)

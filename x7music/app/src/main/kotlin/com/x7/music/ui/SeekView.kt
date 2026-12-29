@@ -29,7 +29,7 @@ class SeekView(context: Context, private val u: Units, private val onSeek: (Floa
         val middle = height / 2f
         val half = u(4).toFloat()
         val x = pad + (width - 2 * pad) * fraction
-        paint.color = Palette.PRESSED
+        paint.color = 0x40FFFFFF
         canvas.drawRoundRect(pad, middle - half, width - pad, middle + half, half, half, paint)
         paint.color = Palette.ACCENT
         canvas.drawRoundRect(pad, middle - half, x, middle + half, half, half, paint)

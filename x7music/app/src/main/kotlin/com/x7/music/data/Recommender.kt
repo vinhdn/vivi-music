@@ -5,6 +5,7 @@ import android.util.AtomicFile
 import com.music.innertube.YouTube
 import com.music.innertube.models.WatchEndpoint
 import com.x7.music.data.Taste.Companion.artists
+import com.x7.music.yt.VideoSubstitute.normalize
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -21,6 +22,9 @@ import kotlin.math.abs
 object Recommender {
     private const val NEXT_SONGS = 10
     private const val MIX_SONGS = 20
+    private const val SHELF_SONGS = 15
+    private const val SHELF_ARTISTS = 8
+    private const val ELSEWHERE_AGE = 3 * 24 * 60 * 60 * 1000L
     private const val MIX_LIFE = 6 * 60 * 60 * 1000L
 
     private class Station(val songs: List<Song>, val continuation: String?)
@@ -97,46 +101,71 @@ object Recommender {
             Next(songs, kids)
         }
 
-    private fun taste(context: Context, kids: Boolean): Taste =
-        Library.get(context).let { Taste(it.listens(), it.liked(), kids, System.currentTimeMillis()) }
+    private fun taste(context: Context, kids: Boolean): Taste {
+        val library = Library.get(context)
+        // The account's history has no hours, and does not say how much was heard: it only hints.
+        val (at, history) = Account.history(context)
+        val elsewhere = history.map { Listen(it, at - ELSEWHERE_AGE, 0.4f, Taste.isKids(it)) }
+        return Taste(elsewhere + library.listens(), library.liked(), kids, System.currentTimeMillis())
+    }
+
+    /** The part of the home page made for the driver. Everything may be empty until there are some songs to go by. */
+    @Serializable
+    class Personal(
+        val at: Long, val mix: List<Song> = emptyList(), val because: List<Because> = emptyList(),
+        val artists: List<Card> = emptyList(), val kids: List<Song> = emptyList(),
+    )
 
     @Serializable
-    private data class Mix(val at: Long, val songs: List<Song>)
+    class Because(val seed: Song, val songs: List<Song>)
 
-    private fun mixFile(context: Context) = AtomicFile(File(context.filesDir, "mix.json"))
+    private fun personalFile(context: Context) = AtomicFile(File(context.filesDir, "personal.json"))
 
-    private fun savedMix(context: Context): Mix? = runCatching {
-        Catalog.json.decodeFromString<Mix>(mixFile(context).readFully().decodeToString())
-    }.getOrNull()
+    fun forget(context: Context) = personalFile(context).delete()
 
-    suspend fun cachedMix(context: Context): List<Song> = withContext(Dispatchers.IO) { savedMix(context)?.songs.orEmpty() }
+    suspend fun cachedPersonal(context: Context): Personal? = withContext(Dispatchers.IO) {
+        runCatching { Catalog.json.decodeFromString<Personal>(personalFile(context).readFully().decodeToString()) }.getOrNull()
+    }
 
-    /** The shelf made for the driver, new every few hours; empty until there are some songs to go by. */
-    suspend fun mix(context: Context): List<Song> = withContext(Dispatchers.IO) {
-        val saved = savedMix(context)
+    /** New every few hours. */
+    suspend fun personal(context: Context): Personal = withContext(Dispatchers.IO) {
+        val saved = cachedPersonal(context)
         val now = System.currentTimeMillis()
         // The car's clock may be wrong until it finds the time.
-        if (saved != null && abs(now - saved.at) < MIX_LIFE) return@withContext saved.songs
-        val taste = taste(context, kids = false)
-        if (taste.favourites.size < 3) return@withContext saved?.songs.orEmpty()
-        val seeds = taste.favourites.take(12).shuffled().distinctBy { it.artists().firstOrNull() }.take(3)
-        val found = withTimeoutOrNull(8_000) { stations(seeds) }.orEmpty().filterNotNull()
-        if (found.isEmpty()) return@withContext saved?.songs.orEmpty()
-        val songs = taste.pick(
-            found.map { Taste.Source(it.songs, 1.0) } + Taste.Source(taste.favourites.take(MIX_SONGS), 0.8), emptyList(), MIX_SONGS,
-        )
-        Timber.i("mix from ${seeds.map { it.title }}: ${songs.joinToString { "${it.title} - ${it.artist}" }}")
-        runCatching {
-            val file = mixFile(context)
-            val out = file.startWrite()
-            try {
-                out.write(Catalog.json.encodeToString(Mix.serializer(), Mix(now, songs)).toByteArray())
-                file.finishWrite(out)
-            } catch (e: Exception) {
-                file.failWrite(out)
-                throw e
-            }
+        if (saved != null && saved.mix.isNotEmpty() && abs(now - saved.at) < MIX_LIFE) return@withContext saved
+        coroutineScope {
+            val kids = async { kidsCorner(context) }
+            val taste = taste(context, kids = false)
+            if (taste.favourites.size < 3) return@coroutineScope Personal(now, kids = kids.await())
+            val artists = async { artists(taste, saved?.artists.orEmpty()) }
+            val seeds = taste.favourites.take(12).shuffled().distinctBy { it.artists().firstOrNull() }.take(3)
+            val found = seeds.zip(seeds.map { seed -> async { withTimeoutOrNull(8_000) { station(seed.id) }?.songs.orEmpty() } }.awaitAll())
+                .filter { it.second.isNotEmpty() }
+            if (found.isEmpty()) return@coroutineScope saved ?: Personal(now, kids = kids.await())
+            val mix = taste.pick(
+                found.map { Taste.Source(it.second, 1.0) } + Taste.Source(taste.favourites.take(MIX_SONGS), 0.8), emptyList(), MIX_SONGS,
+            )
+            val because = found.take(2).map { (seed, songs) ->
+                Because(seed, taste.pick(listOf(Taste.Source(songs, 1.0)), mix + seed, SHELF_SONGS, seed))
+            }.filter { it.songs.size >= 4 }
+            Timber.i("mix from ${seeds.map { it.title }}: ${mix.joinToString { "${it.title} - ${it.artist}" }}")
+            Personal(now, mix, because, artists.await(), kids.await())
+        }.also { made ->
+            runCatching { personalFile(context).write(Catalog.json.encodeToString(Personal.serializer(), made)) }
         }
-        songs
+    }
+
+    /** Pictures of the artists, asked once each. */
+    private suspend fun artists(taste: Taste, known: List<Card>): List<Card> = coroutineScope {
+        taste.favouriteArtists.take(SHELF_ARTISTS).map { name ->
+            async { known.firstOrNull { normalize(it.title) == normalize(name) } ?: withTimeoutOrNull(8_000) { Catalog.artist(name) } }
+        }.awaitAll().filterNotNull().distinctBy { it.id }
+    }
+
+    private suspend fun kidsCorner(context: Context): List<Song> {
+        val taste = taste(context, kids = true)
+        val first = taste.favourites.firstOrNull() ?: return emptyList()
+        val sources = withTimeoutOrNull(8_000) { kidsSongs(first, round = (0..2).random()) }.orEmpty()
+        return taste.pick(sources + Taste.Source(taste.favourites.take(SHELF_SONGS), 1.0), emptyList(), SHELF_SONGS)
     }
 }

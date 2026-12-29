@@ -7,6 +7,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -22,6 +24,19 @@ sealed interface Row {
     /** [onSong] plays the card at an index; without it a card plays or opens by itself. */
     class Strip(val cards: List<Card>, val onSong: ((Int) -> Unit)? = null) : Row
     class Suggestion(val text: String) : Row
+
+    /** The mix made for the driver, one touch away. */
+    class Hero(val songs: List<Song>, val play: () -> Unit, val open: () -> Unit) : Row
+    class Tile(val card: Card, val icon: Int? = null, val onClick: () -> Unit) : Row
+    class Chips(val labels: List<Int>, val selected: Int, val onSelect: (Int) -> Unit) : Row
+
+    /** Top of the page of an album, artist or playlist, and of the account. [saved] is null where there is no heart. */
+    class Header(val card: Card, val buttons: List<Button>, val saved: Boolean? = null, val onSave: (Boolean) -> Unit = {}) : Row {
+        class Button(val label: Int, val accent: Boolean = false, val onClick: () -> Unit)
+    }
+
+    /** Stands where a shelf will be. */
+    data object Skeleton : Row
     class Message(val text: String, val action: Int? = null, val onClick: () -> Unit = {}) : Row
     class Actions(val play: () -> Unit, val shuffle: () -> Unit) : Row
 }
@@ -30,11 +45,14 @@ interface RowActions {
     val playingId: String?
     fun openCard(card: Card)
     fun songMenu(song: Song)
+    fun isLiked(id: String): Boolean
+    fun setLiked(song: Song, value: Boolean)
+    fun tint(url: String?, found: (Int) -> Unit)
     fun suggestion(text: String)
 }
 
 /** Every page is one list of these rows, so that nothing off screen is ever laid out. */
-class RowAdapter(private val u: Units, private val actions: RowActions) : RecyclerView.Adapter<RowAdapter.Holder>() {
+class RowAdapter(private val u: Units, private val actions: RowActions, private val dim: Int = Palette.DIM) : RecyclerView.Adapter<RowAdapter.Holder>() {
     private val cardPool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, 24) }
 
     var rows: List<Row> = emptyList()
@@ -44,6 +62,7 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
             notifyDataSetChanged()
         }
 
+    /** Another song plays, or a heart changed: only colours and hearts are done again. */
     fun playingChanged() = notifyItemRangeChanged(0, itemCount, PLAYING)
 
     abstract class Holder(view: View) : RecyclerView.ViewHolder(view) {
@@ -60,6 +79,11 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
         is Row.Suggestion -> 3
         is Row.Message -> 4
         is Row.Actions -> 5
+        is Row.Hero -> 6
+        is Row.Tile -> TILE
+        is Row.Chips -> 8
+        is Row.Header -> 9
+        Row.Skeleton -> 10
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
@@ -70,7 +94,12 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
             2 -> StripHolder(c)
             3 -> SuggestionHolder(c)
             4 -> MessageHolder(c)
-            else -> ActionsHolder(c)
+            5 -> ActionsHolder(c)
+            6 -> HeroHolder(c)
+            TILE -> TileHolder(c)
+            8 -> ChipsHolder(c)
+            9 -> HeaderHolder(c)
+            else -> SkeletonHolder(c)
         }
     }
 
@@ -83,24 +112,30 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
         layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, height)
     }
 
-    private inner class TitleHolder(c: Context) : Holder(c.text(u, 26, bold = true).apply {
+    private inner class TitleHolder(c: Context) : Holder(c.text(u, 27, bold = true).apply {
         gravity = Gravity.BOTTOM
-        setPadding(u(16), 0, u(16), u(10))
-    }.sized(u(58))) {
+        setPadding(u(16), 0, u(16), u(12))
+    }.sized(u(72))) {
         override fun bind(row: Row) { (itemView as TextView).text = (row as Row.Title).text }
     }
 
     private inner class SongHolder(c: Context) : Holder(LinearLayout(c).sized(u(88))) {
         private val image = ImageView(c)
         private val title = c.text(u, 23)
-        private val artist = c.text(u, 18, Palette.DIM)
-        private val duration = c.text(u, 18, Palette.DIM)
+        private val artist = c.text(u, 18, dim)
+        private val duration = c.text(u, 18, dim)
+        private val heart = c.button(u, R.drawable.ic_favorite_border, R.string.like, 18) { heart ->
+            line?.song?.let { song ->
+                actions.setLiked(song, !actions.isLiked(song.id))
+                heart.pop()
+            }
+        }
         private var line: Row.SongLine? = null
 
         init {
             (itemView as LinearLayout).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(u(16), 0, u(16), 0)
+                setPadding(u(16), 0, u(4), 0)
                 background = pressable(0, u(14))
                 isFocusable = true
                 addView(image, LinearLayout.LayoutParams(u(64), u(64)))
@@ -110,6 +145,7 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
                     addView(artist, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(7) })
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = u(16); marginEnd = u(12) })
                 addView(duration, WRAP_CONTENT, WRAP_CONTENT)
+                addView(heart, LinearLayout.LayoutParams(u(68), u(68)).apply { marginStart = u(4) })
                 setOnClickListener { line?.onClick?.invoke() }
                 setOnLongClickListener { line?.let { actions.songMenu(it.song) }; true }
             }
@@ -126,7 +162,166 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
 
         override fun playingChanged() {
             title.setTextColor(if (line?.song?.id == actions.playingId) Palette.ACCENT else Palette.TEXT)
+            heart.showLiked(line?.song?.id?.let(actions::isLiked) == true, dim)
         }
+    }
+
+    private inner class HeroHolder(c: Context) : Holder(FrameLayout(c).sized(u(228))) {
+        private val covers = List(3) { ImageView(c) }
+        private val artists = c.text(u, 20, Palette.SOFT, lines = 2)
+        private val card = LinearLayout(c)
+        private var hero: Row.Hero? = null
+
+        init {
+            (itemView as FrameLayout).addView(card, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply {
+                setMargins(u(16), u(12), 0, 0)
+            })
+            card.gravity = Gravity.CENTER_VERTICAL
+            card.setPadding(u(24), 0, u(24), 0)
+            card.isFocusable = true
+            card.setOnClickListener { hero?.open?.invoke() }
+            card.addView(LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(c.text(u, 32, bold = true).apply { setText(R.string.for_you) }, MATCH_PARENT, WRAP_CONTENT)
+                addView(artists, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(8) })
+                addView(c.pill(u, R.string.play_now, accent = true) { hero?.play?.invoke() },
+                    LinearLayout.LayoutParams(WRAP_CONTENT, u(64)).apply { topMargin = u(16) })
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = u(16) })
+            // Like records leaning on each other, the first in front.
+            card.addView(FrameLayout(c).apply {
+                for ((i, cover) in covers.withIndex().reversed()) {
+                    addView(cover, FrameLayout.LayoutParams(u(SIZES[i]), u(SIZES[i]), Gravity.CENTER_VERTICAL).apply { marginStart = u(OFFSETS[i]) })
+                }
+            }, LinearLayout.LayoutParams(u(OFFSETS[2] + SIZES[2]), MATCH_PARENT))
+        }
+
+        override fun bind(row: Row) {
+            val hero = (row as Row.Hero).also { hero = it }
+            artists.text = hero.songs.map { it.artist.substringBefore(",") }.distinct().take(5).joinToString(", ")
+            covers.forEachIndexed { i, view -> view.cover(hero.songs.getOrNull(i)?.thumbnail, u(SIZES[i]), u(12)) }
+            card.background = pressable(Palette.RAISED, u(24))
+            actions.tint(hero.songs.firstOrNull()?.thumbnail) { if (this.hero === hero) card.background = pressable(it, u(24)) }
+        }
+    }
+
+    private inner class TileHolder(c: Context) : Holder(FrameLayout(c).sized(u(92))) {
+        private val image = ImageView(c)
+        private val title = c.text(u, 20, bold = true, lines = 2)
+        private var tile: Row.Tile? = null
+
+        init {
+            (itemView as FrameLayout).addView(LinearLayout(c).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = pressable(Palette.SURFACE, u(14))
+                isFocusable = true
+                addView(image, u(80), u(80))
+                addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = u(16); marginEnd = u(12) })
+                setOnClickListener { tile?.onClick?.invoke() }
+                setOnLongClickListener { tile?.card?.takeIf { it.kind == Card.Kind.SONG }?.let { actions.songMenu(it.toSong()) }; true }
+            }, FrameLayout.LayoutParams(MATCH_PARENT, u(80), Gravity.CENTER_VERTICAL).apply { marginStart = u(16) })
+        }
+
+        override fun bind(row: Row) {
+            val tile = (row as Row.Tile).also { tile = it }
+            title.text = tile.card.title
+            if (tile.icon != null) {
+                image.sign(tile.icon, u(14), u(24))
+            } else {
+                image.setPadding(0, 0, 0, 0)
+                image.clearColorFilter()
+                image.background = null
+                image.cover(tile.card.thumbnail, u(80), u(if (tile.card.kind == Card.Kind.ARTIST) 40 else 14))
+            }
+            playingChanged()
+        }
+
+        override fun playingChanged() {
+            val playing = tile?.card?.let { it.kind == Card.Kind.SONG && it.id == actions.playingId } == true
+            title.setTextColor(if (playing) Palette.ACCENT else Palette.TEXT)
+        }
+    }
+
+    private inner class ChipsHolder(c: Context) : Holder(HorizontalScrollView(c).sized(u(88))) {
+        private val chips = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
+
+        init {
+            (itemView as HorizontalScrollView).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                clipToPadding = false
+                setPadding(u(16), 0, u(16), 0)
+                addView(chips, WRAP_CONTENT, MATCH_PARENT)
+            }
+        }
+
+        override fun bind(row: Row) {
+            row as Row.Chips
+            chips.removeAllViews()
+            row.labels.forEachIndexed { i, label ->
+                chips.addView(chips.context.pill(u, label) { row.onSelect(i) }.apply {
+                    if (i != row.selected) return@apply
+                    background = pressable(Palette.TEXT, u(32))
+                    setTextColor(Palette.BACKGROUND)
+                },
+                    LinearLayout.LayoutParams(WRAP_CONTENT, u(64)).apply { marginEnd = u(12) })
+            }
+        }
+    }
+
+    private inner class HeaderHolder(c: Context) : Holder(LinearLayout(c).sized(u(236))) {
+        private val image = ImageView(c)
+        private val title = c.text(u, 32, bold = true, lines = 2)
+        private val subtitle = c.text(u, 20, Palette.DIM, lines = 2)
+        private val buttons = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
+
+        init {
+            (itemView as LinearLayout).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(u(16), 0, u(16), 0)
+                addView(image, LinearLayout.LayoutParams(u(HEADER), u(HEADER)))
+                addView(LinearLayout(c).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(title, MATCH_PARENT, WRAP_CONTENT)
+                    addView(subtitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = u(8) })
+                    addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, u(68)).apply { topMargin = u(16) })
+                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = u(24) })
+            }
+        }
+
+        override fun bind(row: Row) {
+            val header = row as Row.Header
+            title.text = header.card.title
+            subtitle.text = header.card.subtitle
+            subtitle.visibility = if (header.card.subtitle.isEmpty()) View.GONE else View.VISIBLE
+            image.cover(header.card.thumbnail, u(HEADER), u(if (header.card.kind == Card.Kind.ARTIST) HEADER / 2 else 16))
+            buttons.removeAllViews()
+            for (b in header.buttons) buttons.addView(buttons.context.pill(u, b.label, b.accent, b.onClick),
+                LinearLayout.LayoutParams(WRAP_CONTENT, u(64)).apply { marginEnd = u(12) })
+            var saved = header.saved ?: return
+            buttons.addView(buttons.context.button(u, R.drawable.ic_favorite_border, R.string.like, 18) { heart ->
+                saved = !saved
+                (heart as ImageView).showLiked(saved)
+                heart.pop()
+                header.onSave(saved)
+            }.apply { showLiked(saved) }, u(68), u(68))
+        }
+    }
+
+    /** Still shapes; a shimmer would keep the GPU busy just when the page is being made. */
+    private inner class SkeletonHolder(c: Context) : Holder(LinearLayout(c).sized(u(72 + CARD + 84))) {
+        init {
+            (itemView as LinearLayout).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(u(16), u(32), 0, 0)
+                addView(View(c).apply { background = box(Palette.SURFACE, u(8)) }, u(220), u(28))
+                addView(LinearLayout(c).apply {
+                    repeat(8) { addView(View(c).apply { background = box(Palette.SURFACE, u(12)) },
+                        LinearLayout.LayoutParams(u(CARD), u(CARD)).apply { marginEnd = u(16) }) }
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = u(20) })
+            }
+        }
+
+        override fun bind(row: Row) = Unit
     }
 
     private inner class StripHolder(c: Context) : Holder(RecyclerView(c).sized(u(CARD + 84))) {
@@ -221,7 +416,7 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
     }
 
     private inner class MessageHolder(c: Context) : Holder(LinearLayout(c).sized(u(260))) {
-        private val message = c.text(u, 24, Palette.DIM, lines = 3).apply { gravity = Gravity.CENTER }
+        private val message = c.text(u, 24, dim, lines = 3).apply { gravity = Gravity.CENTER }
         private val action = c.pill(u, R.string.retry) { row?.onClick?.invoke() }
         private var row: Row.Message? = null
 
@@ -249,7 +444,7 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
             (itemView as LinearLayout).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(u(16), 0, 0, 0)
-                addView(c.pill(u, R.string.play_all) { row?.play?.invoke() }, WRAP_CONTENT, u(64))
+                addView(c.pill(u, R.string.play_all, accent = true) { row?.play?.invoke() }, WRAP_CONTENT, u(64))
                 addView(c.pill(u, R.string.shuffle) { row?.shuffle?.invoke() },
                     LinearLayout.LayoutParams(WRAP_CONTENT, u(64)).apply { marginStart = u(16) })
             }
@@ -260,7 +455,11 @@ class RowAdapter(private val u: Units, private val actions: RowActions) : Recycl
 
     companion object {
         const val SONG = 1
+        const val TILE = 7
         private const val CARD = 168
+        private const val HEADER = 196
+        private val SIZES = listOf(168, 140, 112)
+        private val OFFSETS = listOf(0, 72, 134)
         private val PLAYING = Any()
     }
 }

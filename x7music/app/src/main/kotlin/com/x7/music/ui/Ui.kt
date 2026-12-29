@@ -11,8 +11,10 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.ImageView
 import android.widget.TextView
+import coil3.dispose
 import coil3.load
 import coil3.request.error
 import coil3.request.placeholder
@@ -31,7 +33,13 @@ object Palette {
     const val PRESSED = 0xFF363B45.toInt()
     const val TEXT = 0xFFF3F4F6.toInt()
     const val DIM = 0xFFA3A8B3.toInt()
-    const val ACCENT = 0xFFFF5A4F.toInt()
+    const val ACCENT = 0xFFFF6B5E.toInt()
+
+    /** Signs and words on [ACCENT]: dark ones are twice as easy to read there as white ones. */
+    const val ON_ACCENT = 0xFF1C0705.toInt()
+
+    /** Second lines on a tint, where grey would look dirty. */
+    const val SOFT = 0xCCFFFFFF.toInt()
 }
 
 /** Sizes are parts of a 720 high window, so the app looks the same whatever density the head unit reports. */
@@ -61,7 +69,7 @@ fun Context.text(u: Units, size: Int, color: Int = Palette.TEXT, bold: Boolean =
 fun Context.button(u: Units, icon: Int, label: Int, padding: Int, color: Int = Color.TRANSPARENT, onClick: (View) -> Unit) =
     ImageView(this).apply {
         setImageResource(icon)
-        setColorFilter(Palette.TEXT)
+        setColorFilter(if (color == Palette.ACCENT) Palette.ON_ACCENT else Palette.TEXT)
         contentDescription = context.getString(label)
         val p = u(padding)
         setPadding(p, p, p, p)
@@ -71,11 +79,12 @@ fun Context.button(u: Units, icon: Int, label: Int, padding: Int, color: Int = C
         setOnClickListener(onClick)
     }
 
-fun Context.pill(u: Units, label: Int, onClick: () -> Unit) = text(u, 22, bold = true).apply {
+fun Context.pill(u: Units, label: Int, accent: Boolean = false, onClick: () -> Unit) =
+    text(u, 22, if (accent) Palette.ON_ACCENT else Palette.TEXT, bold = true).apply {
     setText(label)
     gravity = Gravity.CENTER
     setPadding(u(28), 0, u(28), 0)
-    background = pressable(Palette.RAISED, u(32))
+    background = pressable(if (accent) Palette.ACCENT else Palette.RAISED, u(32))
     isFocusable = true
     setOnClickListener { onClick() }
 }
@@ -97,4 +106,27 @@ fun ImageView.cover(url: String?, px: Int, radius: Int) {
 fun time(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+fun ImageView.showLiked(liked: Boolean, dim: Int = Palette.DIM) {
+    setImageResource(if (liked) R.drawable.ic_favorite else R.drawable.ic_favorite_border)
+    setColorFilter(if (liked) Palette.ACCENT else dim)
+    contentDescription = context.getString(if (liked) R.string.unlike else R.string.like)
+}
+
+/** Answers the finger: the only thing in a list that moves by itself. */
+fun View.pop() {
+    scaleX = 0.7f
+    scaleY = 0.7f
+    animate().scaleX(1f).scaleY(1f).setDuration(180).setInterpolator(DecelerateInterpolator(2f)).start()
+}
+
+/** An icon where others have a cover. */
+fun ImageView.sign(icon: Int, radius: Int, padding: Int) {
+    dispose()
+    setTag(R.id.cover_url, null)
+    setPadding(padding, padding, padding, padding)
+    background = box(Palette.ACCENT, radius)
+    setImageResource(icon)
+    setColorFilter(Palette.ON_ACCENT)
 }
