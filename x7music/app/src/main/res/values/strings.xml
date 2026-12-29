@@ -40,9 +40,14 @@
     <string name="account">Tài khoản</string>
     <string name="account_why">Đăng nhập YouTube Music để có bài đã thích, danh sách phát và lịch sử nghe của bạn. Nên dùng tài khoản phụ.</string>
     <string name="sign_in">Đăng nhập</string>
+    <string name="use_token">Dùng token ViVi</string>
+    <string name="token_hint">Dán token vào đây</string>
+    <string name="token_how">Trong ViVi Music, mở phần tài khoản, bấm dòng token hai lần, chép toàn bộ rồi dán vào đây.</string>
+    <string name="token_found">Đã lấy token bạn vừa chép. Bấm Đăng nhập để dùng.</string>
+    <string name="token_wrong">Không phải token ViVi. Hãy chép toàn bộ, từ dòng INNERTUBE COOKIE.</string>
     <string name="sign_in_google">Đăng nhập Google</string>
     <string name="signing_in">Đang đăng nhập…</string>
-    <string name="sign_in_failed">Chưa đăng nhập được. Kiểm tra mạng rồi thử lại.</string>
+    <string name="sign_in_failed">Chưa đăng nhập được. Kiểm tra mạng, hoặc lấy token mới, rồi thử lại.</string>
     <string name="sign_out">Đăng xuất</string>
     <string name="use_account">Dùng tài khoản này</string>
     <string name="sync">Đồng bộ</string>

@@ -51,7 +51,8 @@ class App : Application() {
             SingletonImageLoader.get(this).memoryCache?.clear()
             Tint.clear()
         }
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+        // Not >=: the levels above it also come each time the app is merely hidden.
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level == ComponentCallbacks2.TRIM_MEMORY_COMPLETE
         ) {
             Perf.downgrade("mem_$level")

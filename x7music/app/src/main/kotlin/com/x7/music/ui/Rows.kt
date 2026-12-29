@@ -40,7 +40,7 @@ sealed interface Row {
 
     /** Stands where a shelf will be. */
     data object Skeleton : Row
-    class Message(val text: String, val action: Int? = null, val onClick: () -> Unit = {}) : Row
+    class Message(val text: String, val action: Int? = null, val other: Int? = null, val onOther: () -> Unit = {}, val onClick: () -> Unit = {}) : Row
     class Actions(val play: () -> Unit, val shuffle: () -> Unit) : Row
 }
 
@@ -462,6 +462,7 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
     private inner class MessageHolder(c: Context) : Holder(LinearLayout(c).sized(u(260))) {
         private val message = c.text(u, 24, dim, lines = 3).apply { gravity = Gravity.CENTER }
         private val action = c.pill(u, R.string.retry) { row?.onClick?.invoke() }
+        private val other = c.pill(u, R.string.retry) { row?.onOther?.invoke() }
         private var row: Row.Message? = null
 
         init {
@@ -469,7 +470,10 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 addView(message, WRAP_CONTENT, WRAP_CONTENT)
-                addView(action, LinearLayout.LayoutParams(WRAP_CONTENT, u(64)).apply { topMargin = u(24) })
+                addView(LinearLayout(c).apply {
+                    addView(action, WRAP_CONTENT, u(64))
+                    addView(other, LinearLayout.LayoutParams(WRAP_CONTENT, u(64)).apply { marginStart = u(12) })
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = u(24) })
             }
         }
 
@@ -478,6 +482,8 @@ class RowAdapter(private val u: Units, private val actions: RowActions, private 
             message.text = row.text
             action.visibility = if (row.action == null) View.GONE else View.VISIBLE
             row.action?.let(action::setText)
+            other.visibility = if (row.other == null) View.GONE else View.VISIBLE
+            row.other?.let(other::setText)
         }
     }
 

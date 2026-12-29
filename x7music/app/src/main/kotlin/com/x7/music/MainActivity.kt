@@ -7,6 +7,7 @@ import android.app.AlertDialog
 import android.app.SearchManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -52,6 +53,7 @@ import com.x7.music.data.Library
 import com.x7.music.data.Recommender
 import com.x7.music.data.Shelf
 import com.x7.music.data.Song
+import com.x7.music.data.Token
 import com.x7.music.data.toCard
 import com.x7.music.data.toMediaItem
 import com.x7.music.data.toSong
@@ -585,7 +587,7 @@ class MainActivity : Activity(), RowActions, PlayerActions {
     }
 
     private suspend fun loadAccount(page: Page, now: Boolean) {
-        if (!Account.signedIn) return page.show(listOf(Row.Message(getString(R.string.account_why), R.string.sign_in) { signIn() }))
+        if (!Account.signedIn) return page.show(listOf(signInMessage(R.string.account_why)))
         suspend fun show(state: String) {
             val (likes, playlists) = withContext(Dispatchers.IO) { Library.get(this@MainActivity).let { it.liked().size to it.saved(Card.Kind.PLAYLIST) } }
             val rows = ArrayList<Row>()
@@ -632,15 +634,53 @@ class MainActivity : Activity(), RowActions, PlayerActions {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         val cookie = data?.getStringExtra(LoginActivity.COOKIE)
         if (requestCode != SIGN_IN || resultCode != RESULT_OK || cookie == null) return
+        signIn(Token(cookie, data.getStringExtra(LoginActivity.DATA_SYNC_ID), data.getStringExtra(LoginActivity.VISITOR_DATA)))
+    }
+
+    private fun signInMessage(text: Int) =
+        Row.Message(getString(text), R.string.sign_in, other = R.string.use_token, onOther = ::askToken) { signIn() }
+
+    /** For a token copied in ViVi Music; one that is on the clipboard is filled in already. */
+    private fun askToken() {
+        val copied = getSystemService(ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(this)?.toString()?.takeIf { Token.parse(it) != null }
+        val field = EditText(this).apply {
+            setHint(R.string.token_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, u(20).toFloat())
+            maxLines = 5
+            setText(copied.orEmpty())
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.use_token)
+            .setMessage(if (copied != null) R.string.token_found else R.string.token_how)
+            .setView(FrameLayout(this).apply { setPadding(u(24), u(8), u(24), 0); addView(field) })
+            .setPositiveButton(R.string.sign_in, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+        // Set here, so that a wrong token leaves the dialog open.
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val token = Token.parse(field.text.toString())
+            if (token == null) {
+                dialog.setMessage(getString(R.string.token_wrong))
+            } else {
+                dialog.dismiss()
+                signIn(token)
+            }
+        }
+    }
+
+    private fun signIn(token: Token) {
         openAccount()
         account.job?.cancel()
         account.job = scope.launch {
             account.show(hint(R.string.signing_in))
-            if (Account.signIn(cookie, data.getStringExtra(LoginActivity.DATA_SYNC_ID), data.getStringExtra(LoginActivity.VISITOR_DATA))) {
+            if (Account.signIn(token.cookie, token.dataSyncId, token.visitorData)) {
                 showAccount()
                 loadAccount(account, now = true)
             } else {
-                account.show(listOf(Row.Message(getString(R.string.sign_in_failed), R.string.retry) { signIn() }))
+                account.show(listOf(signInMessage(R.string.sign_in_failed)))
             }
         }
     }
