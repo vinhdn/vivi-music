@@ -1,0 +1,9 @@
+HSPLcom/x7/music/**;->**(**)**
+Lcom/x7/music/**;
+HSPLandroidx/recyclerview/widget/**;->**(**)**
+HSPLandroidx/media3/session/**;->**(**)**
+HSPLcoil3/**;->**(**)**
+HSPLkotlinx/coroutines/**;->**(**)**
+HSPLkotlinx/serialization/json/**;->**(**)**
+HSPLokhttp3/**;->**(**)**
+HSPLokio/**;->**(**)**
